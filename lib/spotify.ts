@@ -217,7 +217,10 @@ export async function startPlayback(
 export interface SpotifyProfile {
   displayName: string;
   avatarUrl: string | null;
-  isPremium: boolean;
+  /** null = inconnu : Spotify ne renvoie plus toujours `product` (applis en mode
+   *  développement depuis 2026). On ne conclut jamais « Free » sans réponse
+   *  explicite ; un vrai compte gratuit est refusé par le lecteur (`account_error`). */
+  isPremium: boolean | null;
 }
 
 export async function getSpotifyProfile(accessToken: string): Promise<SpotifyProfile | null> {
@@ -229,7 +232,10 @@ export async function getSpotifyProfile(accessToken: string): Promise<SpotifyPro
   return {
     displayName: data.display_name || data.id || "Utilisateur Spotify",
     avatarUrl: data.images?.[0]?.url ?? null,
-    isPremium: data.product === "premium",
+    // « premium » pour tous les abonnés, comptes Famille et Duo compris.
+    isPremium: typeof data.product === "string" && data.product !== ""
+      ? data.product.toLowerCase() === "premium"
+      : null,
   };
 }
 
