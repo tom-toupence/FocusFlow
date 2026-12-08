@@ -13,11 +13,15 @@ import { remainingSeconds, elapsedSeconds, formatClock } from "@/lib/timerClock"
 import type { PlayerAdapter, PlaybackState, SourceKind } from "@/lib/playback/types";
 
 /**
- * Contournement « audio silencieux » (voir `useSilentAudio`). Mettre à false
- * pour le couper : il ne reste alors que le titre d'onglet et des métadonnées
- * que le navigateur peut ignorer quand le son vient d'un iframe.
+ * Contournement « audio silencieux » (voir `useSilentAudio`). COUPÉ le 2026-12-08 :
+ * en production, la musique ne démarrait plus (chargement sans fin, pas de son).
+ * Un navigateur ne garde souvent qu'une source audio active ; ce son silencieux,
+ * relancé dès qu'on le mettait en pause, se disputait la lecture avec l'iframe
+ * YouTube et le lecteur Spotify. Il ne reste que le titre d'onglet et des
+ * métadonnées que le navigateur peut ignorer quand le son vient d'un iframe.
+ * Ne pas le réactiver sans l'avoir testé sur de vrais appareils.
  */
-export const SILENT_AUDIO_WORKAROUND = true;
+export const SILENT_AUDIO_WORKAROUND = false;
 
 /** Rafraîchissement des métadonnées de l'OS (pas chaque seconde : on ménage l'OS). */
 const METADATA_REFRESH_MS = 15_000;
