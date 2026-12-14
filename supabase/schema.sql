@@ -450,12 +450,21 @@ end $$;
 
 -- ══════════════════════════════════════════════════════════════════════════════
 -- APPAREILS CONNECTÉS + LIEN DE STATUT (widgets iPhone)
+-- Ce que ça voit : les navigateurs où FocusFlow est OUVERT avec le compte (pas
+-- tout accès au compte). Le vrai mécanisme de protection est « Déconnecter tous
+-- les autres appareils » (auth.signOut scope others + forget_other_devices).
 -- ══════════════════════════════════════════════════════════════════════════════
 
+create extension if not exists pgcrypto;
+
 -- Un appareil = un navigateur (id tiré au hasard et gardé en localStorage).
--- last_seen suit le battement de présence (~45 s) ; la session en cours est
--- publiée par /session et effacée à la sortie. `activity` = le même texte court
--- que celui déjà montré aux amis (éphémère). Dates en epoch ms.
+-- Écritures UNIQUEMENT par les RPC ci-dessous (aucune policy insert/update/
+-- delete) : un appareil ne peut ni réécrire ni supprimer la ligne d'un autre.
+-- Dates en epoch ms, posées par le serveur (pas par l'horloge du client).
+--  · last_seen : battement de l'app (onglet visible, toutes les 2 min au plus) ;
+--  · session_heartbeat : battement du seul onglet /session (toutes les 60 s) ;
+--  · auth_session : session Supabase (claim session_id du JWT) qui tient la ligne.
+-- Table NON publiée en Realtime : ses battements ne coûtent rien en diffusion.
 create table if not exists user_devices (
   user_id             uuid    not null references auth.users(id) on delete cascade,
   device_id           text    not null check (char_length(device_id) between 8 and 64),
@@ -471,28 +480,248 @@ create table if not exists user_devices (
   activity            text    check (activity is null or char_length(activity) <= 120),
   primary key (user_id, device_id)
 );
-alter table user_devices add column if not exists session_running boolean not null default false;
+alter table user_devices add column if not exists session_running   boolean not null default false;
+alter table user_devices add column if not exists session_heartbeat bigint  not null default 0;
+alter table user_devices add column if not exists auth_session      uuid;
 
 alter table user_devices enable row level security;
-drop policy if exists "own devices" on user_devices;
-create policy "own devices" on user_devices for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "own devices"      on user_devices;
+drop policy if exists "read own devices" on user_devices;
+create policy "read own devices" on user_devices for select using (auth.uid() = user_id);
 
--- Realtime : alerte « une session a démarré sur … » / « nouvel appareil ». La
--- RLS ci-dessus limite la diffusion aux lignes de l'utilisateur.
+-- Une version précédente publiait user_devices : on l'en retire (sans erreur sinon).
 do $$ begin
-  alter publication supabase_realtime add table user_devices;
+  alter publication supabase_realtime drop table user_devices;
+exception when others then null;
+end $$;
+
+-- Événements diffusés en Realtime (seuls) : un appareil apparaît, une session
+-- démarre. Écrits par les RPC, gardés 7 jours.
+create table if not exists device_events (
+  id                  bigint  generated always as identity primary key,
+  user_id             uuid    not null references auth.users(id) on delete cascade,
+  device_id           text    not null,
+  kind                text    not null check (kind in ('new', 'session')),
+  label               text    not null default '',
+  session_started_at  bigint,
+  created_at          bigint  not null default 0
+);
+create index if not exists device_events_user_idx on device_events (user_id, created_at);
+alter table device_events enable row level security;
+drop policy if exists "read own device events" on device_events;
+create policy "read own device events" on device_events for select using (auth.uid() = user_id);
+do $$ begin
+  alter publication supabase_realtime add table device_events;
 exception when duplicate_object then null;
 end $$;
 
--- Lien de statut en lecture seule : un jeton secret par utilisateur, lu par la
--- route publique /api/status/<jeton> avec la clé service role (serveur seulement).
--- Régénérer remplace le jeton (l'ancien cesse de marcher) ; retirer supprime la ligne.
+create or replace function public.ff_now_ms() returns bigint
+language sql volatile as $$ select (extract(epoch from clock_timestamp()) * 1000)::bigint $$;
+
+-- Session Supabase de l'appelant (claim session_id du jeton d'accès), ou null.
+create or replace function public.ff_auth_session() returns uuid
+language plpgsql stable as $$
+begin
+  return nullif(auth.jwt() ->> 'session_id', '')::uuid;
+exception when others then
+  return null;
+end $$;
+
+-- Battement de cet appareil : crée la ligne (+ événement « new ») ou met à jour
+-- last_seen. Une ligne tenue par une AUTRE session encore ouverte n'est pas
+-- touchée (on ne s'approprie pas l'id d'un autre appareil). Renvoie 'new',
+-- 'ok' ou 'ignored'.
+create or replace function public.touch_device(p_device_id text, p_label text, p_kind text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me     uuid   := auth.uid();
+  sess   uuid   := public.ff_auth_session();
+  now_ms bigint := public.ff_now_ms();
+  lbl    text   := left(coalesce(p_label, ''), 80);
+  knd    text   := case when p_kind in ('phone', 'tablet', 'desktop') then p_kind else 'desktop' end;
+  cur    user_devices;
+begin
+  if me is null then raise exception 'not_authenticated'; end if;
+  if p_device_id is null or char_length(p_device_id) not between 8 and 64 then raise exception 'bad_device'; end if;
+
+  select * into cur from user_devices where user_id = me and device_id = p_device_id for update;
+  if not found then
+    begin
+      insert into user_devices (user_id, device_id, label, kind, first_seen, last_seen, auth_session)
+      values (me, p_device_id, lbl, knd, now_ms, now_ms, sess);
+    exception when unique_violation then
+      return 'ok'; -- un autre onglet vient de la créer
+    end;
+    insert into device_events (user_id, device_id, kind, label, created_at) values (me, p_device_id, 'new', lbl, now_ms);
+    delete from device_events where user_id = me and created_at < now_ms - 7 * 86400000;
+    return 'new';
+  end if;
+
+  if cur.auth_session is not null and sess is not null and cur.auth_session <> sess
+     and exists (select 1 from auth.sessions s where s.id = cur.auth_session) then
+    return 'ignored';
+  end if;
+
+  update user_devices
+     set label = lbl, kind = knd, last_seen = now_ms, auth_session = coalesce(sess, auth_session)
+   where user_id = me and device_id = p_device_id;
+  return 'ok';
+end;
+$$;
+
+-- Session de cet appareil (appelée par l'onglet /session au démarrage, à chaque
+-- changement et toutes les 60 s ; p_in_session = false pour l'effacer). Le
+-- début d'une session déjà en cours est conservé (deux onglets, rechargement) ;
+-- une session qui démarre vraiment ajoute un événement « session ».
+create or replace function public.set_device_session(
+  p_device_id text, p_label text, p_kind text,
+  p_in_session boolean, p_running boolean, p_started_at bigint, p_ends_at bigint,
+  p_mode text, p_activity text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me     uuid   := auth.uid();
+  now_ms bigint := public.ff_now_ms();
+  cur    user_devices;
+  was    boolean;
+  st     bigint;
+begin
+  if public.touch_device(p_device_id, p_label, p_kind) = 'ignored' then return; end if;
+  select * into cur from user_devices where user_id = me and device_id = p_device_id for update;
+  if not found then return; end if;
+
+  if not coalesce(p_in_session, false) then
+    update user_devices
+       set in_session = false, session_running = false, session_started_at = null, session_ends_at = null,
+           session_mode = null, activity = null, session_heartbeat = 0
+     where user_id = me and device_id = p_device_id;
+    return;
+  end if;
+
+  -- Une session dont l'onglet s'est tu depuis plus de 15 min est finie.
+  was := cur.in_session and cur.session_heartbeat > now_ms - 900000;
+  st  := case
+           when was and cur.session_started_at is not null then cur.session_started_at
+           when p_started_at between now_ms - 86400000 and now_ms + 60000 then p_started_at
+           else now_ms
+         end;
+
+  update user_devices
+     set in_session         = true,
+         session_running    = coalesce(p_running, false),
+         session_started_at = st,
+         session_ends_at    = case when p_ends_at between now_ms and now_ms + 86400000 then p_ends_at else null end,
+         session_mode       = case when p_mode in ('work', 'short-break', 'long-break', 'flow') then p_mode else 'work' end,
+         activity           = nullif(left(coalesce(p_activity, ''), 120), ''),
+         session_heartbeat  = now_ms
+   where user_id = me and device_id = p_device_id;
+
+  if not was then
+    insert into device_events (user_id, device_id, kind, label, session_started_at, created_at)
+    values (me, p_device_id, 'session', cur.label, st, now_ms);
+  end if;
+end;
+$$;
+
+-- Retire la ligne de CET appareil (déconnexion), id fourni par l'appareil.
+create or replace function public.forget_this_device(p_device_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me   uuid := auth.uid();
+  sess uuid := public.ff_auth_session();
+begin
+  if me is null then raise exception 'not_authenticated'; end if;
+  delete from user_devices d
+   where d.user_id = me and d.device_id = p_device_id
+     and (d.auth_session is null or sess is null or d.auth_session = sess
+          or not exists (select 1 from auth.sessions s where s.id = d.auth_session));
+end;
+$$;
+
+-- Retire les lignes des AUTRES appareils, seulement si plus aucune autre
+-- session du compte n'est ouverte (donc après un signOut scope others réussi).
+-- Un appareil dont le jeton d'accès vaut encore (1 h au plus) peut réapparaître.
+create or replace function public.forget_other_devices(p_keep_device_id text)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me   uuid := auth.uid();
+  sess uuid := public.ff_auth_session();
+  n    integer;
+begin
+  if me is null then raise exception 'not_authenticated'; end if;
+  if sess is null or exists (select 1 from auth.sessions s where s.user_id = me and s.id <> sess) then
+    raise exception 'other_sessions_still_active';
+  end if;
+  delete from user_devices where user_id = me and device_id <> p_keep_device_id;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+
+-- Lien de statut en lecture seule : un jeton secret par utilisateur, GÉNÉRÉ PAR
+-- LE SERVEUR (create_status_feed), lu par la route /api/status/<jeton> avec la
+-- clé service role. Le client peut lire et supprimer sa ligne, jamais écrire le
+-- jeton. last_read_at : dernière lecture par la route (au plus 1 mise à jour/min).
 create table if not exists status_feeds (
-  user_id     uuid  primary key references auth.users(id) on delete cascade,
-  token       text  not null unique check (token ~ '^[A-Za-z0-9_-]{43}$'),
-  created_at  timestamptz default now()
+  user_id       uuid  primary key references auth.users(id) on delete cascade,
+  token         text  not null unique check (token ~ '^[A-Za-z0-9_-]{43}$'),
+  created_at    timestamptz default now(),
+  last_read_at  timestamptz
 );
+alter table status_feeds add column if not exists last_read_at timestamptz;
 
 alter table status_feeds enable row level security;
-drop policy if exists "own status feed" on status_feeds;
-create policy "own status feed" on status_feeds for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "own status feed"        on status_feeds;
+drop policy if exists "read own status feed"   on status_feeds;
+drop policy if exists "delete own status feed" on status_feeds;
+create policy "read own status feed"   on status_feeds for select using (auth.uid() = user_id);
+create policy "delete own status feed" on status_feeds for delete using (auth.uid() = user_id);
+
+-- Crée ou remplace (régénérer) le jeton : 32 octets aléatoires en base64url.
+-- L'ancien jeton cesse aussitôt de marcher.
+create or replace function public.create_status_feed()
+returns text
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  me uuid := auth.uid();
+  t  text;
+begin
+  if me is null then raise exception 'not_authenticated'; end if;
+  t := rtrim(translate(encode(gen_random_bytes(32), 'base64'), '+/', '-_'), '=');
+  insert into status_feeds (user_id, token, created_at, last_read_at)
+  values (me, t, now(), null)
+  on conflict (user_id) do update set token = excluded.token, created_at = excluded.created_at, last_read_at = null;
+  return t;
+end;
+$$;
+
+-- RPC réservées aux utilisateurs connectés.
+revoke execute on function public.touch_device(text, text, text) from public, anon;
+revoke execute on function public.set_device_session(text, text, text, boolean, boolean, bigint, bigint, text, text) from public, anon;
+revoke execute on function public.forget_this_device(text) from public, anon;
+revoke execute on function public.forget_other_devices(text) from public, anon;
+revoke execute on function public.create_status_feed() from public, anon;
+grant execute on function public.touch_device(text, text, text) to authenticated;
+grant execute on function public.set_device_session(text, text, text, boolean, boolean, bigint, bigint, text, text) to authenticated;
+grant execute on function public.forget_this_device(text) to authenticated;
+grant execute on function public.forget_other_devices(text) to authenticated;
+grant execute on function public.create_status_feed() to authenticated;

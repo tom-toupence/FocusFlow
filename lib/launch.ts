@@ -166,6 +166,8 @@ export async function launchFromQuick(
   ctx: LaunchContext = buildQuickContext(),
   /** Palette fermée pendant le lancement : rien n'est appliqué. */
   signal?: AbortSignal,
+  /** Lien de lancement (/go) : ne retire ni les tâches faites ni les post-its. */
+  opts: { keepBoard?: boolean } = {},
 ): Promise<LaunchOutcome> {
   const plan = resolveLaunch(result, ctx);
   if (plan.error) return { ok: false, message: plan.error };
@@ -193,8 +195,10 @@ export async function launchFromQuick(
 
   const session = useSessionStore.getState();
   if (plan.todo && plan.todo.status !== "in-progress") session.setTodoStatus(plan.todo.id, "in-progress");
-  session.clearDone();
-  useNotesStore.getState().clearAll();
+  if (!opts.keepBoard) {
+    session.clearDone();
+    useNotesStore.getState().clearAll();
+  }
 
   router.push("/session");
   return { ok: true };

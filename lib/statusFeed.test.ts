@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildStatusFeed, dateInZone, generateStatusToken, isStatusToken, shiftDate, validTimeZone,
+  buildStatusFeed, dateInZone, isSessionLive, isStatusToken, shiftDate, validTimeZone,
   SESSION_STALE_MS, type DeviceRow, type StatusInput,
 } from "./statusFeed";
 
@@ -21,11 +21,10 @@ const base = (p: Partial<StatusInput> = {}): StatusInput => ({
 });
 
 describe("jeton", () => {
-  it("32 octets en base64url", () => {
-    const t = generateStatusToken();
+  it("forme produite par create_status_feed (32 octets en base64url)", () => {
+    const t = Buffer.from(new Uint8Array(32).map((_, i) => (i * 37 + 251) % 256)).toString("base64url");
     expect(t).toHaveLength(43);
     expect(isStatusToken(t)).toBe(true);
-    expect(generateStatusToken()).not.toBe(t);
   });
   it.each(["", "abc", "a".repeat(42), "a".repeat(44), "a".repeat(42) + "=", "a".repeat(42) + "/", "../" + "a".repeat(40), 42])(
     "refuse %s", (v) => expect(isStatusToken(v)).toBe(false));
@@ -54,7 +53,7 @@ describe("buildStatusFeed", () => {
       devices: [
         device({ device_id: "a", label: "Firefox sur Windows", last_seen: NOW - 10 * MIN }),
         device({
-          device_id: "b", label: "Safari sur iPhone", kind: "phone", last_seen: NOW - 20_000,
+          device_id: "b", label: "Safari sur iPhone", kind: "phone", last_seen: NOW - 20_000, session_heartbeat: NOW - 20_000,
           in_session: true, session_running: true, session_mode: "work",
           session_started_at: NOW - 5 * MIN, session_ends_at: NOW + 20 * MIN, activity: "En focus · Lofi Kyoto",
         }),
@@ -72,7 +71,7 @@ describe("buildStatusFeed", () => {
 
   it("session en pause : active false, pas de fin", () => {
     const feed = buildStatusFeed(base({
-      devices: [device({ in_session: true, session_running: false, session_mode: "short-break", session_started_at: NOW - MIN })],
+      devices: [device({ in_session: true, session_running: false, session_mode: "short-break", session_started_at: NOW - MIN, session_heartbeat: NOW - MIN })],
     }));
     expect(feed.session?.active).toBe(false);
     expect(feed.session?.mode).toBe("short-break");
@@ -82,16 +81,26 @@ describe("buildStatusFeed", () => {
   it("aucune session, ou session d'un appareil muet", () => {
     expect(buildStatusFeed(base()).session).toBeNull();
     const stale = buildStatusFeed(base({
-      devices: [device({ in_session: true, session_running: true, last_seen: NOW - SESSION_STALE_MS - 1 })],
+      devices: [device({ in_session: true, session_running: true, last_seen: NOW - 10_000, session_heartbeat: NOW - SESSION_STALE_MS - 1 })],
     }));
     expect(stale.session).toBeNull();
     expect(stale.devices[0].inSession).toBe(false);
   });
 
-  it("téléphone verrouillé : la session reste jusqu'à sa fin connue", () => {
-    const row = { in_session: true, session_running: true, last_seen: NOW - 10 * MIN, session_started_at: NOW - 15 * MIN };
-    expect(buildStatusFeed(base({ devices: [device({ ...row, session_ends_at: NOW + 10 * MIN })] })).session?.active).toBe(true);
-    expect(buildStatusFeed(base({ devices: [device({ ...row, session_ends_at: NOW - 10 * MIN })] })).session).toBeNull();
+  it("téléphone verrouillé : fin connue crue 15 min au plus après le dernier battement", () => {
+    const row = { in_session: true, session_running: true, session_started_at: NOW - 15 * MIN };
+    const at = (hb: number, ends: number | null, mode = "work") =>
+      buildStatusFeed(base({ devices: [device({ ...row, session_heartbeat: NOW - hb, session_ends_at: ends, session_mode: mode })] })).session;
+    expect(at(10 * MIN, NOW + 10 * MIN)?.active).toBe(true);
+    expect(at(10 * MIN, NOW - 10 * MIN)).toBeNull();
+    expect(at(16 * MIN, NOW + 10 * MIN)).toBeNull();
+    // Flowtime (pas de fin) : la même borne de 15 min.
+    expect(at(10 * MIN, null, "flow")?.mode).toBe("flow");
+    expect(at(16 * MIN, null, "flow")).toBeNull();
+    // Minuteur en pause : seul le battement compte.
+    expect(isSessionLive({ inSession: true, running: false, heartbeat: NOW - 4 * MIN, endsAt: null, mode: "work" }, NOW)).toBe(false);
+    // last_seen frais ne suffit pas : c'est le battement de /session qui compte.
+    expect(isSessionLive({ inSession: true, running: true, heartbeat: 0, endsAt: null, mode: "work" }, NOW)).toBe(false);
   });
 
   it("appareil neuf (moins de 48 h)", () => {

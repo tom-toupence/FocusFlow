@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import AgendaSettings from "@/components/AgendaSettings";
 import DevicesSettings from "@/components/DevicesSettings";
 import StatusLinkSettings from "@/components/StatusLinkSettings";
-import { deleteMyDevice } from "@/lib/db";
+import { forgetThisDevice } from "@/lib/db";
 import { getDeviceId } from "@/lib/device";
 
 interface Props {
@@ -165,9 +165,9 @@ export default function ProfilePanel({ open, onClose }: Props) {
   const handleSignOut = async () => {
     setSigningOut(true);
     // Cet appareil quitte la liste « Appareils connectés » (avant la déconnexion :
-    // ensuite la RLS ne permettrait plus de supprimer la ligne).
+    // ensuite il ne serait plus authentifié pour le faire).
     const uid = getCurrentUserId();
-    if (uid) await deleteMyDevice(uid, getDeviceId());
+    if (uid) await forgetThisDevice(getDeviceId());
     await signOut();
     // AuthGate will redirect to login screen after signOut
   };

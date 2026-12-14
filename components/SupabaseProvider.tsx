@@ -11,7 +11,7 @@
 
 import { useEffect } from "react";
 import { supabase } from "@/lib/supabase";
-import { setCurrentUserId } from "@/lib/authState";
+import { setCurrentUserId, setSyncedUserId } from "@/lib/authState";
 import { fetchCustomVideos, fetchTodos, fetchWorkSessions, fetchPlaylists, fetchProfile, fetchPlanBlocks, upsertPlanBlock, fetchProjects, upsertProject, fetchLocalPlaylists, upsertLocalPlaylist } from "@/lib/db";
 import { useLocalPlaylistStore } from "@/store/localPlaylistStore";
 import { applyRemoteState, resetPersonalStores } from "@/lib/stateSync";
@@ -185,6 +185,7 @@ export default function SupabaseProvider({ children }: { children: React.ReactNo
       // Petits stores (routines, journal, objectif, historique, distractions,
       // succès, sprint) : table KV user_state + subscriptions de push.
       await applyRemoteState(userId);
+      setSyncedUserId(userId);
 
       // Système d'amis (online-only) : identité publique + publication des
       // agrégats + écoute Realtime. Après applyRemoteState pour que les stats
@@ -200,6 +201,7 @@ export default function SupabaseProvider({ children }: { children: React.ReactNo
       } else if (event === "SIGNED_OUT") {
         syncedUserId = null;
         setCurrentUserId(null);
+        setSyncedUserId(null);
         useProfileStore.getState().clear();
         teardownFriends();
       }

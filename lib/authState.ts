@@ -13,3 +13,10 @@ export const setCurrentUserId = (id: string | null): void => {
 };
 
 export const getCurrentUserId = (): string | null => _userId;
+
+// Compte dont la synchro de connexion (purge éventuelle + merge distant) est
+// finie : avant, les stores locaux peuvent encore porter les données d'un autre
+// compte. Posé par SupabaseProvider, lu par /go.
+let _syncedUserId: string | null = null;
+export const setSyncedUserId = (id: string | null): void => { _syncedUserId = id; };
+export const getSyncedUserId = (): string | null => _syncedUserId;

@@ -88,20 +88,25 @@ export function agoLabel(ms: number, now: number): string {
   return `il y a ${Math.round(h / 24)} j`;
 }
 
+/** Clé de déduplication d'une alerte : (appareil, début de session) ou l'événement. */
+export function alertKey(e: { id: number; deviceId: string; kind: "new" | "session"; sessionStartedAt: number | null }): string {
+  return e.kind === "session" ? `s:${e.deviceId}:${e.sessionStartedAt ?? `e${e.id}`}` : `n:${e.id}`;
+}
+
 /**
- * Alerte à montrer pour un changement reçu en direct, ou null. Jamais pour cet
- * appareil. Un appareil inconnu prime (« Nouvel appareil… ») ; sinon, une
- * session qui démarre (in_session passe à vrai).
+ * Alerte à montrer pour un événement reçu en direct, ou null : jamais pour cet
+ * appareil, jamais deux fois pour la même clé (onglets, rediffusion).
  */
 export function deviceAlert(args: {
-  device: { deviceId: string; label: string; inSession: boolean };
+  event: { id: number; deviceId: string; kind: "new" | "session"; label: string; sessionStartedAt: number | null };
   selfId: string;
-  known: ReadonlySet<string>;
-  wasInSession: boolean;
-}): { kind: "new" | "session"; title: string } | null {
-  const { device, selfId, known, wasInSession } = args;
-  if (device.deviceId === selfId) return null;
-  if (!known.has(device.deviceId)) return { kind: "new", title: `Nouvel appareil connecté : ${device.label}` };
-  if (device.inSession && !wasInSession) return { kind: "session", title: `Une session a démarré sur ${device.label}` };
-  return null;
+  seen: ReadonlySet<string>;
+}): { key: string; kind: "new" | "session"; title: string } | null {
+  const { event, selfId, seen } = args;
+  if (event.deviceId === selfId) return null;
+  const key = alertKey(event);
+  if (seen.has(key)) return null;
+  return event.kind === "new"
+    ? { key, kind: "new", title: `Nouvel appareil connecté : ${event.label}` }
+    : { key, kind: "session", title: `Une session a démarré sur ${event.label}` };
 }

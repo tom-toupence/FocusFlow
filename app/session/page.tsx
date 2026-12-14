@@ -34,8 +34,7 @@ import { ACHIEVEMENTS } from "@/lib/achievements";
 import { toast } from "@/components/Toast";
 import { playBreakChime, playWorkChime } from "@/lib/sounds";
 import { upsertMyFriendStats } from "@/lib/friends";
-import { publishDeviceSession } from "@/lib/devicePresence";
-import type { DeviceSessionState } from "@/lib/db";
+import { startSessionPresence } from "@/lib/devicePresence";
 import { formatHM, pomodorosLeft } from "@/lib/stopPlan";
 import { CHEER_EVENT } from "@/store/chatStore";
 import { RADIO_NAME } from "@/lib/radioProgram";
@@ -609,11 +608,17 @@ export default function SessionPage() {
   // ── Appareils connectés : la session de cet appareil (user_devices) ───────
   // Même texte d'activité que pour les amis ; fin du cycle depuis endsAt (calé
   // sur la vidéo : depuis les secondes restantes, republiées chaque minute).
-  // Effacée à la sortie et au pagehide, republiée au retour (bfcache).
+  // startSessionPresence bat toutes les 60 s et efface la session à la sortie
+  // (keepalive au pagehide), sauf si un autre onglet /session reste ouvert.
   const cycleEndsAt = useTimerStore((st) => st.endsAt);
   const syncMinuteKey = videoSyncView && isRunning ? Math.round(secondsLeft / 60) : null;
-  const deviceStateRef = useRef<DeviceSessionState | null>(null);
+  const devicePresenceRef = useRef<ReturnType<typeof startSessionPresence> | null>(null);
   const sessionStartRef = useRef<number | null>(null);
+  useEffect(() => {
+    const presence = startSessionPresence();
+    devicePresenceRef.current = presence;
+    return () => { presence.stop(); devicePresenceRef.current = null; };
+  }, []);
   useEffect(() => {
     if (!hydrated) return;
     const now = Date.now();
@@ -621,30 +626,14 @@ export default function SessionPage() {
     const left = useTimerStore.getState().secondsLeft;
     const flowWork = isFlowtime && mode === "work";
     const endsAt = !isRunning || flowWork ? null : cycleEndsAt ?? (syncMinuteKey != null && left > 0 ? now + left * 1000 : null);
-    const state: DeviceSessionState = {
-      inSession: true,
+    devicePresenceRef.current?.update({
       running: isRunning,
       startedAt: sessionStartRef.current,
       endsAt,
       mode: flowWork ? "flow" : mode,
       activity: activityLabel,
-    };
-    deviceStateRef.current = state;
-    publishDeviceSession(state);
+    });
   }, [hydrated, isRunning, cycleEndsAt, syncMinuteKey, mode, isFlowtime, activityLabel]);
-  useEffect(() => {
-    const clear = () => publishDeviceSession({ inSession: false });
-    const back = (e: PageTransitionEvent) => {
-      if (e.persisted && deviceStateRef.current) publishDeviceSession(deviceStateRef.current);
-    };
-    window.addEventListener("pagehide", clear);
-    window.addEventListener("pageshow", back);
-    return () => {
-      window.removeEventListener("pagehide", clear);
-      window.removeEventListener("pageshow", back);
-      clear();
-    };
-  }, []);
 
   const progress = (() => {
     if (isFlowtime && mode === "work") return 0; // open-ended stretch, no fixed total

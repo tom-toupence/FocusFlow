@@ -74,21 +74,20 @@ describe("agoLabel", () => {
 
 
 describe("deviceAlert", () => {
-  const d = (p: Partial<{ deviceId: string; label: string; inSession: boolean }> = {}) =>
-    ({ deviceId: "b", label: "Safari sur iPhone", inSession: false, ...p });
-  const known = new Set(["a", "b"]);
+  const ev = (p: Partial<{ id: number; deviceId: string; kind: "new" | "session"; label: string; sessionStartedAt: number | null }> = {}) =>
+    ({ id: 1, deviceId: "b", kind: "session" as const, label: "Safari sur iPhone", sessionStartedAt: 1000, ...p });
 
   it("rien pour cet appareil", () => {
-    expect(deviceAlert({ device: d({ deviceId: "a", inSession: true }), selfId: "a", known: new Set(), wasInSession: false })).toBeNull();
+    expect(deviceAlert({ event: ev({ deviceId: "a" }), selfId: "a", seen: new Set() })).toBeNull();
   });
-  it("appareil jamais vu", () => {
-    expect(deviceAlert({ device: d({ deviceId: "z", label: "Firefox sur Windows" }), selfId: "a", known, wasInSession: false }))
-      .toEqual({ kind: "new", title: "Nouvel appareil connecté : Firefox sur Windows" });
+  it("nouvel appareil", () => {
+    expect(deviceAlert({ event: ev({ id: 7, kind: "new", label: "Firefox sur Windows", sessionStartedAt: null }), selfId: "a", seen: new Set() }))
+      .toEqual({ key: "n:7", kind: "new", title: "Nouvel appareil connecté : Firefox sur Windows" });
   });
-  it("session qui démarre ailleurs, une seule fois", () => {
-    expect(deviceAlert({ device: d({ inSession: true }), selfId: "a", known, wasInSession: false }))
-      .toEqual({ kind: "session", title: "Une session a démarré sur Safari sur iPhone" });
-    expect(deviceAlert({ device: d({ inSession: true }), selfId: "a", known, wasInSession: true })).toBeNull();
-    expect(deviceAlert({ device: d(), selfId: "a", known, wasInSession: true })).toBeNull();
+  it("session : une seule alerte par (appareil, début de session)", () => {
+    const first = deviceAlert({ event: ev(), selfId: "a", seen: new Set() });
+    expect(first).toEqual({ key: "s:b:1000", kind: "session", title: "Une session a démarré sur Safari sur iPhone" });
+    expect(deviceAlert({ event: ev({ id: 2 }), selfId: "a", seen: new Set([first!.key]) })).toBeNull();
+    expect(deviceAlert({ event: ev({ id: 3, sessionStartedAt: 5000 }), selfId: "a", seen: new Set([first!.key]) })).not.toBeNull();
   });
 });

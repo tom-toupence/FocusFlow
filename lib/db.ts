@@ -3,7 +3,7 @@
  * Stores call these functions; they fall through silently in localStorage-only mode.
  */
 
-import { supabase } from "./supabase";
+import { supabase, rpcKeepalive } from "./supabase";
 import type { Video } from "@/data/videos";
 import type { Todo } from "@/store/sessionStore";
 import type { SavedPlaylist } from "@/store/playlistStore";
@@ -360,6 +360,8 @@ export async function upsertWorkSession(
 }
 
 // ─── Appareils connectés ──────────────────────────────────────────────────────
+// Lecture : select de ses lignes (RLS). Écritures : RPC SECURITY DEFINER
+// seulement (voir supabase/schema.sql), horodatées par le serveur.
 
 export interface UserDevice {
   deviceId: string;
@@ -369,14 +371,14 @@ export interface UserDevice {
   lastSeen: number;
   inSession: boolean;
   sessionRunning: boolean;
+  sessionHeartbeat: number;
   sessionStartedAt: number | null;
   sessionEndsAt: number | null;
   sessionMode: string | null;
   activity: string | null;
 }
 
-/** Ligne Supabase → UserDevice (aussi utilisé pour les messages Realtime). */
-export function deviceFromRow(r: Record<string, unknown>): UserDevice {
+function deviceFromRow(r: Record<string, unknown>): UserDevice {
   const n = (v: unknown) => (v == null ? null : Number(v) || null);
   const kind = r.kind === "phone" || r.kind === "tablet" ? r.kind : "desktop";
   return {
@@ -387,6 +389,7 @@ export function deviceFromRow(r: Record<string, unknown>): UserDevice {
     lastSeen: Number(r.last_seen) || 0,
     inSession: !!r.in_session,
     sessionRunning: !!r.session_running,
+    sessionHeartbeat: Number(r.session_heartbeat) || 0,
     sessionStartedAt: n(r.session_started_at),
     sessionEndsAt: n(r.session_ends_at),
     sessionMode: typeof r.session_mode === "string" ? r.session_mode : null,
@@ -398,12 +401,15 @@ export async function fetchMyDevices(userId: string): Promise<UserDevice[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from("user_devices")
-    .select("*")
+    .select("device_id, label, kind, first_seen, last_seen, in_session, session_running, session_heartbeat, session_started_at, session_ends_at, session_mode, activity")
     .eq("user_id", userId)
-    .order("last_seen", { ascending: false });
+    .order("last_seen", { ascending: false })
+    .limit(50);
   if (error) { console.error("[db] fetchMyDevices:", error.message); return []; }
   return (data ?? []).map(deviceFromRow);
 }
+
+export interface DeviceIdentity { deviceId: string; label: string; kind: string }
 
 export interface DeviceSessionState {
   inSession: boolean;
@@ -414,91 +420,92 @@ export interface DeviceSessionState {
   activity?: string | null;
 }
 
-const ensuredDevices = new Set<string>();
-
-/**
- * Battement de cet appareil (last_seen, libellé), et si `session` est donné,
- * l'état de la session publiée. first_seen n'est posé qu'à la création de la
- * ligne (insert ignoré si elle existe, puis update).
- */
-export async function upsertMyDevice(
-  userId: string,
-  device: { deviceId: string; label: string; kind: string },
-  session?: DeviceSessionState,
-): Promise<void> {
+/** Battement de cet appareil (last_seen ; crée la ligne la première fois). */
+export async function touchMyDevice(device: DeviceIdentity): Promise<void> {
   if (!supabase) return;
-  const now = Date.now();
-  const row: Record<string, unknown> = {
-    user_id: userId,
-    device_id: device.deviceId,
-    label: device.label.slice(0, 80),
-    kind: device.kind,
-    last_seen: now,
-  };
-  if (session) {
-    row.in_session = session.inSession;
-    row.session_running = session.inSession ? !!session.running : false;
-    row.session_started_at = session.inSession ? session.startedAt ?? null : null;
-    row.session_ends_at = session.inSession ? session.endsAt ?? null : null;
-    row.session_mode = session.inSession ? session.mode ?? null : null;
-    row.activity = session.inSession && session.activity ? session.activity.slice(0, 120) : null;
-  }
-  // Première fois (par chargement) : la ligne naît avec first_seen si elle
-  // n'existe pas encore. Ensuite : mise à jour seule.
-  const key = `${userId}:${device.deviceId}`;
-  if (!ensuredDevices.has(key)) {
-    const { error: insertError } = await supabase
-      .from("user_devices")
-      .upsert({ ...row, first_seen: now }, { onConflict: "user_id,device_id", ignoreDuplicates: true });
-    if (insertError) { console.error("[db] upsertMyDevice:", insertError.message); return; }
-    ensuredDevices.add(key);
-  }
-  const { error } = await supabase
-    .from("user_devices")
-    .update(row)
-    .eq("user_id", userId)
-    .eq("device_id", device.deviceId);
-  if (error) console.error("[db] upsertMyDevice:", error.message);
+  const { error } = await supabase.rpc("touch_device", { p_device_id: device.deviceId, p_label: device.label, p_kind: device.kind });
+  if (error) console.error("[db] touchMyDevice:", error.message);
 }
 
-/** Retire les lignes de tous les appareils sauf celui-ci. */
-export async function deleteOtherDevices(userId: string, keepDeviceId: string): Promise<void> {
+function sessionArgs(device: DeviceIdentity, s: DeviceSessionState) {
+  return {
+    p_device_id: device.deviceId,
+    p_label: device.label,
+    p_kind: device.kind,
+    p_in_session: s.inSession,
+    p_running: s.inSession ? !!s.running : false,
+    p_started_at: s.inSession ? s.startedAt ?? null : null,
+    p_ends_at: s.inSession ? s.endsAt ?? null : null,
+    p_mode: s.inSession ? s.mode ?? null : null,
+    p_activity: s.inSession && s.activity ? s.activity.slice(0, 120) : null,
+  };
+}
+
+/** Session de cet appareil (et son battement) ; inSession:false l'efface. */
+export async function setMyDeviceSession(device: DeviceIdentity, state: DeviceSessionState): Promise<void> {
   if (!supabase) return;
-  const { error } = await supabase
-    .from("user_devices")
-    .delete()
-    .eq("user_id", userId)
-    .neq("device_id", keepDeviceId);
-  if (error) console.error("[db] deleteOtherDevices:", error.message);
+  const { error } = await supabase.rpc("set_device_session", sessionArgs(device, state));
+  if (error) console.error("[db] setMyDeviceSession:", error.message);
+}
+
+/** Efface la session pendant un pagehide : l'envoi survit à la fermeture de l'onglet. */
+export function endMyDeviceSessionOnExit(device: DeviceIdentity): void {
+  rpcKeepalive("set_device_session", sessionArgs(device, { inSession: false }));
 }
 
 /** Retire la ligne de cet appareil (déconnexion). */
-export async function deleteMyDevice(userId: string, deviceId: string): Promise<void> {
+export async function forgetThisDevice(deviceId: string): Promise<void> {
   if (!supabase) return;
-  ensuredDevices.delete(`${userId}:${deviceId}`);
-  await supabase.from("user_devices").delete().eq("user_id", userId).eq("device_id", deviceId);
+  const { error } = await supabase.rpc("forget_this_device", { p_device_id: deviceId });
+  if (error) console.error("[db] forgetThisDevice:", error.message);
 }
 
-/** Changements de mes appareils en direct (la RLS filtre déjà ; le filtre réduit le trafic). */
-export function subscribeMyDevices(
+/**
+ * Retire les lignes des autres appareils. Le serveur refuse tant qu'une autre
+ * session du compte est ouverte : à appeler après un signOut scope others réussi.
+ */
+export async function forgetOtherDevices(keepDeviceId: string): Promise<boolean> {
+  if (!supabase) return false;
+  const { error } = await supabase.rpc("forget_other_devices", { p_keep_device_id: keepDeviceId });
+  if (error) { console.error("[db] forgetOtherDevices:", error.message); return false; }
+  return true;
+}
+
+export interface DeviceEvent {
+  id: number;
+  deviceId: string;
+  kind: "new" | "session";
+  label: string;
+  sessionStartedAt: number | null;
+}
+
+/**
+ * Événements de mes appareils en direct (« new », « session ») : seule table
+ * diffusée en Realtime, les battements n'y passent pas.
+ */
+export function subscribeDeviceEvents(
   userId: string,
-  onChange: (d: UserDevice, event: "INSERT" | "UPDATE" | "DELETE") => void,
+  onEvent: (e: DeviceEvent) => void,
   /** Un nom de canal par abonné (alertes, liste du profil). */
   tag = "alerts",
 ): () => void {
   if (!supabase) return () => {};
   const client = supabase;
   const channel = client
-    .channel(`devices-${tag}-${userId}`)
+    .channel(`device-events-${tag}-${userId}`)
     .on(
       "postgres_changes",
-      { event: "*", schema: "public", table: "user_devices", filter: `user_id=eq.${userId}` },
+      { event: "INSERT", schema: "public", table: "device_events", filter: `user_id=eq.${userId}` },
       (payload) => {
-        if (payload.eventType === "DELETE") {
-          onChange(deviceFromRow(payload.old as Record<string, unknown>), "DELETE");
-          return;
-        }
-        onChange(deviceFromRow(payload.new as Record<string, unknown>), payload.eventType);
+        const r = payload.new as Record<string, unknown>;
+        if (r.kind !== "new" && r.kind !== "session") return;
+        onEvent({
+          id: Number(r.id) || 0,
+          deviceId: String(r.device_id ?? ""),
+          kind: r.kind,
+          label: typeof r.label === "string" && r.label ? r.label : "Appareil",
+          sessionStartedAt: r.session_started_at == null ? null : Number(r.session_started_at) || null,
+        });
       },
     )
     .subscribe();
@@ -507,31 +514,33 @@ export function subscribeMyDevices(
 
 // ─── Lien de statut (widgets) ─────────────────────────────────────────────────
 
-/** Jeton actuel, ou null s'il n'a jamais été créé (ou a été retiré). */
-export async function fetchStatusToken(userId: string): Promise<string | null> {
+export interface StatusFeedInfo { token: string; lastReadAt: number | null }
+
+/** Lien actuel (jeton + dernière lecture), ou null s'il n'existe pas. */
+export async function fetchStatusFeed(userId: string): Promise<StatusFeedInfo | null> {
   if (!supabase) return null;
   const { data, error } = await supabase
     .from("status_feeds")
-    .select("token")
+    .select("token, last_read_at")
     .eq("user_id", userId)
     .maybeSingle();
-  if (error) { console.error("[db] fetchStatusToken:", error.message); return null; }
-  return (data?.token as string | undefined) ?? null;
+  if (error) { console.error("[db] fetchStatusFeed:", error.message); return null; }
+  if (!data?.token) return null;
+  const read = data.last_read_at ? Date.parse(data.last_read_at as string) : NaN;
+  return { token: data.token as string, lastReadAt: Number.isFinite(read) ? read : null };
 }
 
-/** Crée le jeton, ou le remplace (régénérer) : l'ancien cesse aussitôt de marcher. */
-export async function setStatusToken(userId: string, token: string): Promise<boolean> {
-  if (!supabase) return false;
-  const { error } = await supabase
-    .from("status_feeds")
-    .upsert({ user_id: userId, token, created_at: new Date().toISOString() }, { onConflict: "user_id" });
-  if (error) { console.error("[db] setStatusToken:", error.message); return false; }
-  return true;
+/** Crée ou régénère le jeton CÔTÉ SERVEUR (l'ancien cesse aussitôt de marcher). */
+export async function createStatusFeed(): Promise<string | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("create_status_feed");
+  if (error) { console.error("[db] createStatusFeed:", error.message); return null; }
+  return typeof data === "string" ? data : null;
 }
 
-export async function deleteStatusToken(userId: string): Promise<boolean> {
+export async function deleteStatusFeed(userId: string): Promise<boolean> {
   if (!supabase) return false;
   const { error } = await supabase.from("status_feeds").delete().eq("user_id", userId);
-  if (error) { console.error("[db] deleteStatusToken:", error.message); return false; }
+  if (error) { console.error("[db] deleteStatusFeed:", error.message); return false; }
   return true;
 }

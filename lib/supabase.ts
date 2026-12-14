@@ -9,6 +9,29 @@ export const supabase: SupabaseClient | null =
 
 export type UserId = string;
 
+// Jeton d'accès courant, gardé en mémoire pour les envois qui doivent partir
+// pendant un pagehide (fetch keepalive, synchrone) : getSession est asynchrone.
+let accessToken: string | null = null;
+if (supabase && typeof window !== "undefined") {
+  supabase.auth.onAuthStateChange((_event, session) => { accessToken = session?.access_token ?? null; });
+}
+
+/**
+ * Appel RPC qui survit à la fermeture de l'onglet (fetch keepalive). Sans
+ * Supabase ou sans session : rien. Ne lève jamais.
+ */
+export function rpcKeepalive(fn: string, args: Record<string, unknown>): void {
+  if (!supabase || !url || !key || !accessToken) return;
+  try {
+    void fetch(`${url}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      keepalive: true,
+      headers: { apikey: key, Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    }).catch(() => {});
+  } catch { /* navigateur sans keepalive : tant pis, le battement expire en 3 min */ }
+}
+
 /** Returns the current authenticated user, or null. */
 export async function getUser(): Promise<User | null> {
   if (!supabase) return null;

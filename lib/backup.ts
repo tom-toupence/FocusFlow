@@ -6,8 +6,8 @@
 // synchronisé Supabase (sprint, routines, journal, XP, stats locales…).
 
 const KEY_PREFIX = "focusflow-";
-/** Propres à ce navigateur : l'id d'appareil et les appareils déjà vus ne voyagent pas. */
-const DEVICE_ONLY = new Set(["focusflow-device-id", "focusflow-known-devices"]);
+/** Propres à ce navigateur : l'id d'appareil et ses alertes déjà vues ne voyagent pas. */
+const DEVICE_ONLY = new Set(["focusflow-device-id", "focusflow-device-alerts", "focusflow-device-beat-at"]);
 
 interface BackupFile {
   app: "focusflow";

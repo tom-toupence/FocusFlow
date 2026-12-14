@@ -1,14 +1,17 @@
 "use client";
 
-// Profil, section « Appareils connectés » : les navigateurs où ce compte est
-// ouvert, celui-ci en tête, la session en cours s'il y en a une, et de quoi
-// déconnecter tous les autres. Avec un compte seulement (Supabase).
+// Profil, section « Appareils connectés » : les navigateurs où FocusFlow est
+// ouvert avec ce compte (pas tout accès au compte), celui-ci en tête, la session
+// en cours s'il y en a une. Le vrai mécanisme de protection est « Déconnecter
+// tous les autres appareils ». Avec un compte seulement (Supabase).
 import { useEffect, useState } from "react";
 import { supabase, signOutOthers } from "@/lib/supabase";
 import { getCurrentUserId } from "@/lib/authState";
-import { deleteOtherDevices, fetchMyDevices, subscribeMyDevices, type UserDevice } from "@/lib/db";
+import { fetchMyDevices, forgetOtherDevices, subscribeDeviceEvents, type UserDevice } from "@/lib/db";
 import { agoLabel, getDeviceId, type DeviceKind } from "@/lib/device";
 import { isSessionLive } from "@/lib/statusFeed";
+
+const REFRESH_MS = 60_000;
 import { cn } from "@/lib/utils";
 
 function KindIcon({ kind }: { kind: DeviceKind }) {
@@ -48,19 +51,17 @@ export default function DevicesSettings() {
     return () => clearInterval(tick);
   }, []);
 
+  // Liste relue à l'ouverture, toutes les 60 s et à chaque événement (nouvel
+  // appareil, session qui démarre). Les battements ne passent pas par Realtime.
   useEffect(() => {
     const uid = getCurrentUserId();
     if (!supabase || !uid) return;
     let alive = true;
-    fetchMyDevices(uid).then((list) => { if (alive) setDevices(list); });
-    const stop = subscribeMyDevices(uid, (d, event) => {
-      setNow(Date.now());
-      setDevices((prev) => {
-        const rest = (prev ?? []).filter((x) => x.deviceId !== d.deviceId);
-        return event === "DELETE" ? rest : [d, ...rest];
-      });
-    }, "profile");
-    return () => { alive = false; stop(); };
+    const load = () => fetchMyDevices(uid).then((list) => { if (alive) { setDevices(list); setNow(Date.now()); } });
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    const stop = subscribeDeviceEvents(uid, () => { load(); }, "profile");
+    return () => { alive = false; clearInterval(timer); stop(); };
   }, []);
 
   if (!mounted) return null;
@@ -73,7 +74,7 @@ export default function DevicesSettings() {
         {header}
         <div className="rounded-xl p-3 bg-foreground/[0.03] border border-foreground/[0.06]">
           <p className="text-[11px] text-foreground/45 leading-relaxed">
-            Avec un compte, tu verras ici les appareils où tu es connecté.
+            Avec un compte, tu verras ici les appareils où FocusFlow est ouvert.
           </p>
         </div>
       </div>
@@ -86,17 +87,16 @@ export default function DevicesSettings() {
   const others = list.filter((d) => d.deviceId !== selfId);
 
   const disconnectOthers = async () => {
-    const uid = getCurrentUserId();
-    if (!uid) return;
     setBusy(true);
     setMessage(null);
     const ok = await signOutOthers();
-    if (ok) await deleteOtherDevices(uid, selfId);
+    // Le serveur ne retire les lignes que si plus aucune autre session n'est ouverte.
+    const cleaned = ok && (await forgetOtherDevices(selfId));
     setBusy(false);
     setConfirming(false);
     if (ok) {
-      setDevices((prev) => (prev ?? []).filter((d) => d.deviceId === selfId));
-      setMessage({ ok: true, text: "Les autres appareils sont déconnectés. Sur chacun, ça prend effet au plus tard dans l'heure." });
+      if (cleaned) setDevices((prev) => (prev ?? []).filter((d) => d.deviceId === selfId));
+      setMessage({ ok: true, text: "Les autres appareils sont déconnectés. Un appareil peut encore réapparaître pendant une heure au plus, le temps que son accès expire." });
     } else {
       setMessage({ ok: false, text: "La déconnexion n'a pas marché. Réessaie." });
     }
@@ -106,6 +106,7 @@ export default function DevicesSettings() {
     <div className="p-3 pt-0 space-y-2" data-testid="devices-settings">
       {header}
       <div className="rounded-xl p-3 bg-foreground/[0.03] border border-foreground/[0.06] space-y-2.5">
+        <p className="text-[11px] text-foreground/45 leading-relaxed">Les appareils où FocusFlow est ouvert.</p>
         {devices === null ? (
           <p className="text-[11px] text-foreground/40">Chargement…</p>
         ) : list.length === 0 ? (
@@ -114,7 +115,7 @@ export default function DevicesSettings() {
           <ul className="space-y-2" data-testid="devices-list">
             {list.map((d) => {
               const self = d.deviceId === selfId;
-              const live = isSessionLive({ inSession: d.inSession, running: d.sessionRunning, lastSeen: d.lastSeen, endsAt: d.sessionEndsAt }, now);
+              const live = isSessionLive({ inSession: d.inSession, running: d.sessionRunning, heartbeat: d.sessionHeartbeat, endsAt: d.sessionEndsAt, mode: d.sessionMode }, now);
               return (
                 <li key={d.deviceId} className="flex items-start gap-2.5">
                   <span className={cn("mt-0.5 shrink-0", live ? "text-focus" : "text-foreground/40")}><KindIcon kind={d.kind} /></span>
@@ -169,7 +170,9 @@ export default function DevicesSettings() {
           </p>
         )}
         <p className="text-[10px] text-foreground/35 leading-relaxed">
-          Une alerte s&apos;affiche quand une session démarre ailleurs ou qu&apos;un nouvel appareil se connecte.
+          La liste montre les appareils où FocusFlow est ouvert avec ton compte, pas tout accès au compte.
+          Une alerte s&apos;affiche quand l&apos;un d&apos;eux apparaît ou démarre une session.
+          En cas de doute, déconnecte tous les autres appareils : c&apos;est ce qui coupe vraiment leur accès.
         </p>
       </div>
     </div>

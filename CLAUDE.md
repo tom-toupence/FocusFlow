@@ -24,7 +24,7 @@ ambiances mixables dans une seule expérience bien maintenue.
 - **State :** Zustand **v5** + middleware `persist` (une clé `focusflow-*` par store)
 - **Auth & sync :** Supabase (Google OAuth + tables `custom_videos`, `todos`, `user_playlists`,
   `profiles`, `work_sessions`, `projects`, `user_state`, `local_playlists`, + amis `public_profiles`/
-  `friendships`/`friend_stats`, + `user_devices`/`status_feeds`). Tout passe par `lib/db.ts`/`lib/friends.ts`, **no-op si Supabase non
+  `friendships`/`friend_stats`, + `user_devices`/`device_events`/`status_feeds`, écrites par RPC). Tout passe par `lib/db.ts`/`lib/friends.ts`, **no-op si Supabase non
   configuré** (mode localStorage seul). ⚠️ Au **changement de compte** sur un navigateur, le localStorage
   est purgé avant merge (`resetLocalDataIfAccountChanged`) — sinon contamination entre comptes.
 - **YouTube :** IFrame API (embed direct, aucune clé requise pour la lecture).
@@ -171,26 +171,40 @@ choisir le média, qui enchaîne sur `/settings`. Les **routines** appliquent le
   démarrage de session puis toutes les 15 min, derniers connus gardés hors ligne) ; route
   `app/api/calendar/import` (POST). ⚠️ L'URL est un secret : uniquement dans `prefsStore` (local,
   jamais synchronisée), retirée des sauvegardes exportées (`lib/backup.ts`), effacée au changement de compte.
-- **Appareils connectés + lien de statut + lien de lancement** (2026-12-14, pour les widgets iPhone) :
-  table `user_devices` (un navigateur = un id `focusflow-device-id`, libellé « Safari sur iPhone » tiré du
-  user agent, `lib/device.ts` pur et testé) ; `last_seen` suit le battement de `PresenceProvider` (même
-  intervalle de 45 s que la présence amis) ; `/session` publie `in_session`/`session_running`/début/fin
-  (`timerStore.endsAt`)/mode/`activity` et les efface à la sortie et au `pagehide` (republiés au retour
-  bfcache). Profil : `DevicesSettings` (liste, « Cet appareil », session en cours + temps restant, sinon
-  « Actif il y a … », « Déconnecter tous les autres appareils » = `signOut({scope:"others"})` puis
-  suppression des lignes ; effet complet au plus tard dans l'heure, durée de vie des jetons d'accès) et
-  `StatusLinkSettings` (« Widget iPhone » : créer, copier, régénérer, retirer). Alertes Realtime
-  (`lib/devicePresence.ts::watchMyDevices`) : toast si un AUTRE appareil démarre une session ou si un
-  appareil jamais vu apparaît (liste `focusflow-known-devices` par compte ; premier passage = tout connu,
-  sans alerte). Route publique **`/api/status/<jeton>`** (GET, service role, jeton 32 octets base64url validé
-  par regex avant toute requête, inconnu = 404 sans détail, 30 lectures/min par IP, `Cache-Control:
-  private, max-age=60`, `?tz=` validé, défaut Europe/Paris, CORS ouvert sans credentials) : JSON pur de
-  `lib/statusFeed.ts` (session, appareils, minutes du jour, objectif, série, semaine, routines avec
-  `launchUrl`), jamais tâches/journal/projets. **`/go?routine=<id>`** (applique la routine après relecture du
-  minuteur, `closeActiveSession`, puis `/session`) et **`/go?last=1`** (« comme la dernière fois ») :
-  hors AuthGate et sans splash, message court si non connecté ou routine introuvable
-  (`components/GoLauncher.tsx`). Sans Supabase : les deux sections du profil l'expliquent en une ligne.
-  L'id d'appareil et les appareils connus ne partent pas dans les sauvegardes exportées.
+- **Appareils connectés + lien de statut + lien de lancement** (2026-12-14, pour les widgets iPhone).
+  **Ce que ça voit : les navigateurs où FocusFlow est OUVERT avec le compte, pas tout accès au compte**
+  (une connexion qui n'ouvre pas l'app n'apparaît pas). Le vrai mécanisme de protection est
+  « Déconnecter tous les autres appareils ». Table `user_devices` (un navigateur = un id
+  `focusflow-device-id`, libellé « Safari sur iPhone » tiré du user agent, `lib/device.ts` pur et testé),
+  **écrite seulement par RPC SECURITY DEFINER** (`touch_device`, `set_device_session`,
+  `forget_this_device`, `forget_other_devices` ; lecture own-row ; heures posées par le serveur ; une ligne
+  tenue par une autre session Supabase encore ouverte n'est jamais réécrite). `last_seen` : battement
+  depuis un onglet visible, 2 min au plus par navigateur (horodatage partagé `focusflow-device-beat-at`,
+  dans l'intervalle de `PresenceProvider`). `/session` (`startSessionPresence`) publie la session et son
+  `session_heartbeat` toutes les 60 s ; à la sortie ou au `pagehide`, effacement en `fetch keepalive`
+  (`rpcKeepalive`), sauf si un autre onglet `/session` du navigateur reste ouvert (BroadcastChannel
+  `ff-session-tabs`). Session « en cours » (`isSessionLive`, partagé route/profil) : battement < 3 min, ou
+  téléphone verrouillé : fin connue du cycle (+ 3 min) crue tant que le battement a < 15 min, Flowtime
+  borné à 15 min. **Realtime ne diffuse que `device_events`** (« new » à la création d'une ligne,
+  « session » quand une session démarre vraiment), jamais les battements ; toasts dédupliqués par
+  (appareil, début de session), dans l'onglet visible seulement (`focusflow-device-alerts`).
+  « Déconnecter tous les autres appareils » = `signOut({scope:"others"})` puis `forget_other_devices`,
+  que le serveur refuse tant qu'une autre session du compte existe ; un appareil dont le jeton d'accès
+  vaut encore (1 h au plus) peut réapparaître (nouvel événement « new »). Profil : `DevicesSettings`,
+  `StatusLinkSettings` (« Widget iPhone » : créer, copier, régénérer, retirer, « Dernière lecture il y a … »).
+  **Jeton de statut tiré par la base** (`create_status_feed()`, `gen_random_bytes(32)` en base64url ; le
+  client ne peut que lire et supprimer sa ligne). Route **`/api/status/<jeton>`** (GET, client service role
+  au niveau du module, jeton validé par regex avant toute requête, inconnu = 404 sans détail, 30 lectures/min
+  par IP, `Cache-Control: private, max-age=60`, `?tz=` validé, défaut Europe/Paris, CORS ouvert sans
+  credentials, `last_read_at` mis à jour au plus 1 fois/min, `work_sessions` limité aux 500 derniers jours) :
+  JSON pur de `lib/statusFeed.ts`, jamais tâches/journal/projets. Le jeton est dans l'URL : il figure dans
+  les journaux d'accès de Vercel et dans les réglages du widget (d'où « Régénérer »).
+  **`/go?routine=<id>`** et **`/go?last=1`** (`components/GoLauncher.tsx`, hors AuthGate et sans splash) :
+  **rien de destructif à l'ouverture** (un lien peut venir de n'importe où). S'il y a une session active,
+  des tâches faites ou des post-its, « Lancer <nom> ? » et seul ce geste clôt la session ; `/go` n'appelle
+  jamais `clearDone` ni l'effacement des post-its (`launchFromQuick(..., { keepBoard: true })`). Avant de lire
+  une routine locale : synchro du compte finie (`getSyncedUserId`) et `focusflow-data-owner` = compte
+  connecté, sinon message. Sans Supabase : les deux sections du profil l'expliquent en une ligne.
 - Lecteur multi-sources : YouTube vidéos + playlists, Spotify, Twitch live/VOD
 - Catalogue curated par mood + **bibliothèque perso** (vidéos & playlists custom, synchro Supabase)
 - Tâches **Kanban** (statuts todo/in-progress/done, priorité, estimation & compteur de pomodoros)
@@ -1122,19 +1136,23 @@ contenu animé sont peu fiables ; valider avec `npm run dev` sur une vraie machi
 ## Journal de session — 2026-12-14 (appareils connectés, lien de statut, lien de lancement)
 
 - Besoin : savoir si quelqu'un d'autre utilise le compte, et alimenter des widgets iPhone.
-- `lib/device.ts` (libellé/type depuis le user agent, iPadOS détecté par le tactile, id stable,
-  `deviceAlert` pur), `lib/devicePresence.ts` (battement, session publiée, alertes Realtime),
-  `lib/statusFeed.ts` (jeton, fuseau, `buildStatusFeed`, `isSessionLive` partagé avec le profil :
-  session visible si l'appareil a battu il y a moins de 3 min, ou jusqu'à la fin connue du cycle,
-  car Safari suspend un onglet sur un téléphone verrouillé). Helpers DB dans `lib/db.ts`
-  (`upsertMyDevice` : insertion `first_seen` une fois par chargement puis mises à jour,
-  `deleteOtherDevices`, `deleteMyDevice` à la déconnexion, `subscribeMyDevices`, jetons de statut),
-  `signOutOthers`/`getSignedInUserId` dans `lib/supabase.ts`.
-- ⚠️ **SQL requis** : ré-exécuter `supabase/schema.sql` (tables `user_devices` + `status_feeds`, RLS
-  own-row, `user_devices` ajoutée à `supabase_realtime` ; sinon Database > Replication à la main).
-- Limites connues : le chemin `/api/status/<jeton>` figure dans les journaux d'accès de l'hébergeur
-  (pas dans les nôtres) ; la limite de débit est en mémoire par instance ; les minutes du jour viennent
-  de `work_sessions`, datées par l'appareil qui a crédité.
+- Livré puis corrigé après relecture (NO-GO) : `/go` non destructif (confirmation, compte vérifié),
+  promesse de détection formulée honnêtement, écritures par RPC seulement, jeton tiré par la base,
+  `last_read_at`, battement de session distinct + effacement keepalive + comptage des onglets, coût
+  Realtime réduit aux événements, toasts dédupliqués.
+- SQL validé sur un Postgres 16 local avec un faux schéma `auth` : exécution double (idempotence),
+  montée depuis la version précédente (retire `user_devices` de la publication, remplace les policies),
+  RLS (écritures directes refusées, rien de visible pour un autre compte), RPC (usurpation d'id ignorée,
+  `forget_other_devices` refusé tant qu'une autre session existe, réapparition = événement « new »).
+- ⚠️ **SQL requis** : ré-exécuter `supabase/schema.sql` (tables `user_devices`, `device_events`,
+  `status_feeds`, fonctions `touch_device`, `set_device_session`, `forget_this_device`,
+  `forget_other_devices`, `create_status_feed`, `device_events` ajoutée à `supabase_realtime` ; sinon
+  Database > Replication à la main). `pgcrypto` doit être installé (il l'est d'office sur Supabase,
+  schéma `extensions`).
+- Limites connues : le chemin `/api/status/<jeton>` est dans les journaux d'accès de l'hébergeur ; la
+  limite de débit est en mémoire par instance ; les minutes du jour viennent de `work_sessions`, datées par
+  l'appareil qui a crédité ; le libellé vient du user agent (falsifiable).
 - Tests : vitest `lib/device.test.ts`, `lib/statusFeed.test.ts` ; e2e `e2e/go-devices.spec.ts`.
-  **À vérifier en production** : Realtime sur `user_devices`, `signOut({scope:"others"})`, la route
-  avec la clé service role, et `/go` depuis Safari sur iPhone.
+  **À vérifier en production** : claim `session_id` du JWT et lecture de `auth.sessions` par les RPC,
+  `signOut({scope:"others"})` qui supprime bien les sessions, Realtime sur `device_events`, keepalive au
+  pagehide sur iOS, la route avec la clé service role, `/go` depuis Safari sur iPhone.

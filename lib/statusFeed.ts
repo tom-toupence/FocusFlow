@@ -5,8 +5,10 @@
 
 export const STATUS_FEED_VERSION = 1;
 export const DEFAULT_TIME_ZONE = "Europe/Paris";
-/** Session publiée mais appareil muet depuis plus longtemps : onglet fermé sans au revoir. */
+/** Battement de l'onglet /session plus vieux : session finie (onglet fermé sans au revoir). */
 export const SESSION_STALE_MS = 3 * 60_000;
+/** Téléphone verrouillé (onglet suspendu) : on croit encore la fin connue du cycle, 15 min au plus. */
+export const SESSION_LOCKED_MAX_MS = 15 * 60_000;
 /** Un appareil vu pour la première fois il y a moins de 48 h est « nouveau ». */
 export const NEW_DEVICE_MS = 48 * 3600_000;
 const MAX_DEVICES = 10;
@@ -19,14 +21,6 @@ export const STATUS_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 export function isStatusToken(v: unknown): v is string {
   return typeof v === "string" && STATUS_TOKEN_RE.test(v);
-}
-
-export function generateStatusToken(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 // ─── Fuseau et dates ──────────────────────────────────────────────────────────
@@ -65,6 +59,7 @@ export interface DeviceRow {
   last_seen: number | string | null;
   in_session: boolean | null;
   session_running?: boolean | null;
+  session_heartbeat?: number | string | null;
   session_started_at: number | string | null;
   session_ends_at: number | string | null;
   session_mode: string | null;
@@ -159,27 +154,31 @@ function routinesOf(v: unknown, origin: string): StatusFeed["routines"] {
 }
 
 /**
- * Une session publiée et dont l'appareil donne encore signe de vie. Un
- * téléphone verrouillé ne bat plus (Safari suspend l'onglet) : un cycle dont la
- * fin est connue reste affiché jusqu'à cette fin (plus une marge). Partagé avec
- * la liste des appareils du profil.
+ * Session encore en cours : l'onglet /session a battu il y a moins de 3 min.
+ * Un téléphone verrouillé ne bat plus (Safari suspend l'onglet) : si son dernier
+ * battement a moins de 15 min et que le minuteur tournait, on croit la fin
+ * connue du cycle (plus 3 min) ; en Flowtime (pas de fin), la même borne de
+ * 15 min. Partagé avec la liste des appareils du profil.
  */
 export function isSessionLive(
-  d: { inSession: boolean; running: boolean; lastSeen: number; endsAt: number | null },
+  d: { inSession: boolean; running: boolean; heartbeat: number; endsAt: number | null; mode: string | null },
   now: number,
 ): boolean {
-  if (!d.inSession) return false;
-  if (now - d.lastSeen < SESSION_STALE_MS) return true;
-  const ends = d.endsAt ?? 0;
-  return d.running && ends > 0 && now < ends + SESSION_STALE_MS;
+  if (!d.inSession || !d.heartbeat) return false;
+  const age = now - d.heartbeat;
+  if (age < SESSION_STALE_MS) return true;
+  if (age >= SESSION_LOCKED_MAX_MS || !d.running) return false;
+  if (d.endsAt) return now < d.endsAt + SESSION_STALE_MS;
+  return d.mode === "flow";
 }
 
 function liveSession(d: DeviceRow, now: number): boolean {
   return isSessionLive({
     inSession: !!d.in_session,
     running: d.session_running !== false,
-    lastSeen: num(d.last_seen),
+    heartbeat: num(d.session_heartbeat),
     endsAt: num(d.session_ends_at) || null,
+    mode: d.session_mode,
   }, now);
 }
 
