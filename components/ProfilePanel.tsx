@@ -14,6 +14,10 @@ import { exportBackup, importBackup } from "@/lib/backup";
 import { getCurrentUserId } from "@/lib/authState";
 import { cn } from "@/lib/utils";
 import AgendaSettings from "@/components/AgendaSettings";
+import DevicesSettings from "@/components/DevicesSettings";
+import StatusLinkSettings from "@/components/StatusLinkSettings";
+import { deleteMyDevice } from "@/lib/db";
+import { getDeviceId } from "@/lib/device";
 
 interface Props {
   open: boolean;
@@ -160,6 +164,10 @@ export default function ProfilePanel({ open, onClose }: Props) {
 
   const handleSignOut = async () => {
     setSigningOut(true);
+    // Cet appareil quitte la liste « Appareils connectés » (avant la déconnexion :
+    // ensuite la RLS ne permettrait plus de supprimer la ligne).
+    const uid = getCurrentUserId();
+    if (uid) await deleteMyDevice(uid, getDeviceId());
     await signOut();
     // AuthGate will redirect to login screen after signOut
   };
@@ -363,6 +371,10 @@ export default function ProfilePanel({ open, onClose }: Props) {
 
         {/* ── Agenda : adresse iCal privée, locale à ce navigateur ─────────── */}
         <AgendaSettings />
+
+        {/* ── Appareils connectés + lien de statut (widgets) ───────────────── */}
+        <DevicesSettings />
+        <StatusLinkSettings />
 
         {/* ── Mes données (export / import localStorage) ───────────────────── */}
         <div className="p-3 pt-0 space-y-2">

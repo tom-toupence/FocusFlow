@@ -6,6 +6,8 @@
 // synchronisé Supabase (sprint, routines, journal, XP, stats locales…).
 
 const KEY_PREFIX = "focusflow-";
+/** Propres à ce navigateur : l'id d'appareil et les appareils déjà vus ne voyagent pas. */
+const DEVICE_ONLY = new Set(["focusflow-device-id", "focusflow-known-devices"]);
 
 interface BackupFile {
   app: "focusflow";
@@ -45,7 +47,7 @@ export function exportBackup(): void {
   const data: Record<string, string> = {};
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (!key?.startsWith(KEY_PREFIX)) continue;
+    if (!key?.startsWith(KEY_PREFIX) || DEVICE_ONLY.has(key)) continue;
     const value = localStorage.getItem(key);
     if (value !== null) data[key] = key === "focusflow-prefs" ? withoutSecrets(value) : value;
   }
@@ -87,7 +89,7 @@ export function importBackup(jsonText: string): number {
 
   let count = 0;
   for (const [key, value] of Object.entries(backup.data)) {
-    if (!key.startsWith(KEY_PREFIX) || typeof value !== "string") continue;
+    if (!key.startsWith(KEY_PREFIX) || DEVICE_ONLY.has(key) || typeof value !== "string") continue;
     // Vérifie que la valeur est bien du JSON avant d'écraser
     try { JSON.parse(value); } catch { continue; }
     localStorage.setItem(key, key === "focusflow-prefs" ? keepLocalIcal(value) : value);

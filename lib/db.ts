@@ -480,16 +480,24 @@ export async function deleteMyDevice(userId: string, deviceId: string): Promise<
 }
 
 /** Changements de mes appareils en direct (la RLS filtre déjà ; le filtre réduit le trafic). */
-export function subscribeMyDevices(userId: string, onChange: (d: UserDevice, event: "INSERT" | "UPDATE") => void): () => void {
+export function subscribeMyDevices(
+  userId: string,
+  onChange: (d: UserDevice, event: "INSERT" | "UPDATE" | "DELETE") => void,
+  /** Un nom de canal par abonné (alertes, liste du profil). */
+  tag = "alerts",
+): () => void {
   if (!supabase) return () => {};
   const client = supabase;
   const channel = client
-    .channel(`devices-${userId}`)
+    .channel(`devices-${tag}-${userId}`)
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "user_devices", filter: `user_id=eq.${userId}` },
       (payload) => {
-        if (payload.eventType !== "INSERT" && payload.eventType !== "UPDATE") return;
+        if (payload.eventType === "DELETE") {
+          onChange(deviceFromRow(payload.old as Record<string, unknown>), "DELETE");
+          return;
+        }
         onChange(deviceFromRow(payload.new as Record<string, unknown>), payload.eventType);
       },
     )

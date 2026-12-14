@@ -10,7 +10,7 @@ import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import type { User } from "@supabase/supabase-js";
-import { isHandoffGuest, clearHandoffGuest, isPhonePath, isGuestPath } from "@/lib/remote/paths";
+import { isHandoffGuest, clearHandoffGuest, isPhonePath, isGuestPath, cleanPath } from "@/lib/remote/paths";
 
 // Lazy-load : la landing (photo plein écran + motion) n'est chargée QUE pour les
 // visiteurs NON connectés → le bundle in-app (session/dashboard) n'en paie pas
@@ -28,7 +28,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     || pathname === "/auth/twitch/callback";
   // Télécommande et reprise sur le téléphone (lot 7) : sans compte.
   const isPhoneRoute = isPhonePath(pathname);
-  if (!supabase || isCallbackRoute || isPhoneRoute) return <>{children}</>;
+  // Lien de lancement (/go, widgets) : la page vérifie elle-même la connexion
+  // et affiche un message court plutôt que la landing.
+  const isLaunchRoute = cleanPath(pathname) === "/go";
+  if (!supabase || isCallbackRoute || isPhoneRoute || isLaunchRoute) return <>{children}</>;
 
   return <AuthGateInner pathname={pathname}>{children}</AuthGateInner>;
 }

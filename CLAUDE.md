@@ -24,7 +24,7 @@ ambiances mixables dans une seule expérience bien maintenue.
 - **State :** Zustand **v5** + middleware `persist` (une clé `focusflow-*` par store)
 - **Auth & sync :** Supabase (Google OAuth + tables `custom_videos`, `todos`, `user_playlists`,
   `profiles`, `work_sessions`, `projects`, `user_state`, `local_playlists`, + amis `public_profiles`/
-  `friendships`/`friend_stats`). Tout passe par `lib/db.ts`/`lib/friends.ts`, **no-op si Supabase non
+  `friendships`/`friend_stats`, + `user_devices`/`status_feeds`). Tout passe par `lib/db.ts`/`lib/friends.ts`, **no-op si Supabase non
   configuré** (mode localStorage seul). ⚠️ Au **changement de compte** sur un navigateur, le localStorage
   est purgé avant merge (`resetLocalDataIfAccountChanged`) — sinon contamination entre comptes.
 - **YouTube :** IFrame API (embed direct, aucune clé requise pour la lecture).
@@ -171,6 +171,26 @@ choisir le média, qui enchaîne sur `/settings`. Les **routines** appliquent le
   démarrage de session puis toutes les 15 min, derniers connus gardés hors ligne) ; route
   `app/api/calendar/import` (POST). ⚠️ L'URL est un secret : uniquement dans `prefsStore` (local,
   jamais synchronisée), retirée des sauvegardes exportées (`lib/backup.ts`), effacée au changement de compte.
+- **Appareils connectés + lien de statut + lien de lancement** (2026-12-14, pour les widgets iPhone) :
+  table `user_devices` (un navigateur = un id `focusflow-device-id`, libellé « Safari sur iPhone » tiré du
+  user agent, `lib/device.ts` pur et testé) ; `last_seen` suit le battement de `PresenceProvider` (même
+  intervalle de 45 s que la présence amis) ; `/session` publie `in_session`/`session_running`/début/fin
+  (`timerStore.endsAt`)/mode/`activity` et les efface à la sortie et au `pagehide` (republiés au retour
+  bfcache). Profil : `DevicesSettings` (liste, « Cet appareil », session en cours + temps restant, sinon
+  « Actif il y a … », « Déconnecter tous les autres appareils » = `signOut({scope:"others"})` puis
+  suppression des lignes ; effet complet au plus tard dans l'heure, durée de vie des jetons d'accès) et
+  `StatusLinkSettings` (« Widget iPhone » : créer, copier, régénérer, retirer). Alertes Realtime
+  (`lib/devicePresence.ts::watchMyDevices`) : toast si un AUTRE appareil démarre une session ou si un
+  appareil jamais vu apparaît (liste `focusflow-known-devices` par compte ; premier passage = tout connu,
+  sans alerte). Route publique **`/api/status/<jeton>`** (GET, service role, jeton 32 octets base64url validé
+  par regex avant toute requête, inconnu = 404 sans détail, 30 lectures/min par IP, `Cache-Control:
+  private, max-age=60`, `?tz=` validé, défaut Europe/Paris, CORS ouvert sans credentials) : JSON pur de
+  `lib/statusFeed.ts` (session, appareils, minutes du jour, objectif, série, semaine, routines avec
+  `launchUrl`), jamais tâches/journal/projets. **`/go?routine=<id>`** (applique la routine après relecture du
+  minuteur, `closeActiveSession`, puis `/session`) et **`/go?last=1`** (« comme la dernière fois ») :
+  hors AuthGate et sans splash, message court si non connecté ou routine introuvable
+  (`components/GoLauncher.tsx`). Sans Supabase : les deux sections du profil l'expliquent en une ligne.
+  L'id d'appareil et les appareils connus ne partent pas dans les sauvegardes exportées.
 - Lecteur multi-sources : YouTube vidéos + playlists, Spotify, Twitch live/VOD
 - Catalogue curated par mood + **bibliothèque perso** (vidéos & playlists custom, synchro Supabase)
 - Tâches **Kanban** (statuts todo/in-progress/done, priorité, estimation & compteur de pomodoros)
@@ -380,6 +400,7 @@ Voir `.env.local.example`. Toutes **optionnelles** (l'app marche en localStorage
 uniquement), `NEXT_PUBLIC_SPOTIFY_*`, `NEXT_PUBLIC_TWITCH_*` + `TWITCH_CLIENT_SECRET`,
 `GROQ_API_KEY` (coach IA gratuit, recommandé) / `GEMINI_API_KEY` (+ `GROQ_MODEL` / `GEMINI_MODEL` optionnels).
 L'agenda (lot 4) ne demande **aucune** variable ni clé.
+Le **lien de statut** (`/api/status/<jeton>`) réutilise `SUPABASE_SERVICE_ROLE_KEY` (serveur) ; sans elle, 503.
 
 ## Journal de session — 2026-06-10 (récap des ajouts)
 
@@ -1097,3 +1118,23 @@ contenu animé sont peu fiables ; valider avec `npm run dev` sur une vraie machi
   construit que `master`. **Ne pas retirer** sans accord : chaque push d'un agent coûtait un build.
 - Landing : 1080p gardée (l'utilisateur la juge correcte), vidéo chargée 1,5 s après l'affichage puis au repos du navigateur, `preload="metadata"`, rien en économie
   de données ni en 2g/3g. `next.config.ts` : `/rue/*` et `/rues-amis/*` en cache navigateur 7 jours.
+
+## Journal de session — 2026-12-14 (appareils connectés, lien de statut, lien de lancement)
+
+- Besoin : savoir si quelqu'un d'autre utilise le compte, et alimenter des widgets iPhone.
+- `lib/device.ts` (libellé/type depuis le user agent, iPadOS détecté par le tactile, id stable,
+  `deviceAlert` pur), `lib/devicePresence.ts` (battement, session publiée, alertes Realtime),
+  `lib/statusFeed.ts` (jeton, fuseau, `buildStatusFeed`, `isSessionLive` partagé avec le profil :
+  session visible si l'appareil a battu il y a moins de 3 min, ou jusqu'à la fin connue du cycle,
+  car Safari suspend un onglet sur un téléphone verrouillé). Helpers DB dans `lib/db.ts`
+  (`upsertMyDevice` : insertion `first_seen` une fois par chargement puis mises à jour,
+  `deleteOtherDevices`, `deleteMyDevice` à la déconnexion, `subscribeMyDevices`, jetons de statut),
+  `signOutOthers`/`getSignedInUserId` dans `lib/supabase.ts`.
+- ⚠️ **SQL requis** : ré-exécuter `supabase/schema.sql` (tables `user_devices` + `status_feeds`, RLS
+  own-row, `user_devices` ajoutée à `supabase_realtime` ; sinon Database > Replication à la main).
+- Limites connues : le chemin `/api/status/<jeton>` figure dans les journaux d'accès de l'hébergeur
+  (pas dans les nôtres) ; la limite de débit est en mémoire par instance ; les minutes du jour viennent
+  de `work_sessions`, datées par l'appareil qui a crédité.
+- Tests : vitest `lib/device.test.ts`, `lib/statusFeed.test.ts` ; e2e `e2e/go-devices.spec.ts`.
+  **À vérifier en production** : Realtime sur `user_devices`, `signOut({scope:"others"})`, la route
+  avec la clé service role, et `/go` depuis Safari sur iPhone.

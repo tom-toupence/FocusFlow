@@ -34,3 +34,26 @@ export async function signOut(): Promise<void> {
   if (!supabase) return;
   await supabase.auth.signOut();
 }
+
+/**
+ * Déconnecte toutes les AUTRES sessions du compte (jetons de rafraîchissement
+ * révoqués). Un jeton d'accès déjà délivré reste valable jusqu'à son expiration
+ * (1 h par défaut sur Supabase) : l'effet est donc complet au plus tard dans l'heure.
+ */
+export async function signOutOthers(): Promise<boolean> {
+  if (!supabase) return false;
+  const { error } = await supabase.auth.signOut({ scope: "others" });
+  if (error) { console.error("[auth] signOutOthers:", error.message); return false; }
+  return true;
+}
+
+/** Id de l'utilisateur connecté (session locale relue), ou null. Sans Supabase : null. */
+export async function getSignedInUserId(): Promise<string | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.user.id ?? null;
+  } catch {
+    return null;
+  }
+}

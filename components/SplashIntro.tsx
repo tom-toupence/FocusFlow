@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { isPhonePath } from "@/lib/remote/paths";
+import { cleanPath, isPhonePath } from "@/lib/remote/paths";
 import { cn } from "@/lib/utils";
 
 // Écran d'arrivée : le wordmark « FocusFlow » repose sous une surface d'eau
@@ -122,8 +122,11 @@ function drawWordmark(width: number, height: number): HTMLCanvasElement | null {
 /** Pas de splash sur les pages de laboratoire (/lab) : on y regarde un visuel seul. */
 export default function SplashIntro() {
   const pathname = usePathname();
+  // Page d'arrivée du chargement complet (reste la même en navigation SPA).
+  const [firstPath] = useState(pathname);
   // Ni sur la télécommande ni sur la reprise au téléphone (lot 7) : on y vient pour agir.
-  if (pathname?.startsWith("/lab") || isPhonePath(pathname)) return null;
+  // Lien de lancement (/go, widgets) : ni sur /go ni sur la session qu'il ouvre.
+  if (pathname?.startsWith("/lab") || isPhonePath(pathname) || cleanPath(firstPath) === "/go") return null;
   return <SplashIntroInner />;
 }
 

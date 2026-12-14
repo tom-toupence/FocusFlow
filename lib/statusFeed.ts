@@ -161,13 +161,26 @@ function routinesOf(v: unknown, origin: string): StatusFeed["routines"] {
 /**
  * Une session publiée et dont l'appareil donne encore signe de vie. Un
  * téléphone verrouillé ne bat plus (Safari suspend l'onglet) : un cycle dont la
- * fin est connue reste affiché jusqu'à cette fin (plus une marge).
+ * fin est connue reste affiché jusqu'à cette fin (plus une marge). Partagé avec
+ * la liste des appareils du profil.
  */
+export function isSessionLive(
+  d: { inSession: boolean; running: boolean; lastSeen: number; endsAt: number | null },
+  now: number,
+): boolean {
+  if (!d.inSession) return false;
+  if (now - d.lastSeen < SESSION_STALE_MS) return true;
+  const ends = d.endsAt ?? 0;
+  return d.running && ends > 0 && now < ends + SESSION_STALE_MS;
+}
+
 function liveSession(d: DeviceRow, now: number): boolean {
-  if (!d.in_session) return false;
-  if (now - num(d.last_seen) < SESSION_STALE_MS) return true;
-  const ends = num(d.session_ends_at);
-  return d.session_running !== false && ends > 0 && now < ends + SESSION_STALE_MS;
+  return isSessionLive({
+    inSession: !!d.in_session,
+    running: d.session_running !== false,
+    lastSeen: num(d.last_seen),
+    endsAt: num(d.session_ends_at) || null,
+  }, now);
 }
 
 export function buildStatusFeed(input: StatusInput): StatusFeed {
