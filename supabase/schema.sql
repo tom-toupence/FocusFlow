@@ -231,7 +231,7 @@ returns boolean
 language sql
 security definer
 stable
-set search_path = public
+set search_path = public, pg_temp
 as $$
   select exists (
     select 1 from friendships f
@@ -246,7 +246,7 @@ returns boolean
 language sql
 security definer
 stable
-set search_path = public
+set search_path = public, pg_temp
 as $$
   select exists (
     select 1 from friendships f
@@ -300,7 +300,7 @@ create or replace function public.ensure_public_profile(p_display_name text, p_a
 returns public_profiles
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me uuid := auth.uid();
@@ -351,7 +351,7 @@ create or replace function public.send_friend_request(p_code text)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me uuid := auth.uid();
@@ -393,7 +393,7 @@ create or replace function public.accept_friend_request(p_friendship_id uuid)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 begin
   if auth.uid() is null then raise exception 'not_authenticated'; end if;
@@ -530,12 +530,12 @@ end $$;
 -- Battement de cet appareil : crée la ligne (+ événement « new ») ou met à jour
 -- last_seen. Une ligne tenue par une AUTRE session encore ouverte n'est pas
 -- touchée (on ne s'approprie pas l'id d'un autre appareil). Renvoie 'new',
--- 'ok' ou 'ignored'.
+-- 'ok', 'ignored' ou 'too_many' (30 appareils au plus par compte).
 create or replace function public.touch_device(p_device_id text, p_label text, p_kind text)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me     uuid   := auth.uid();
@@ -550,6 +550,12 @@ begin
 
   select * into cur from user_devices where user_id = me and device_id = p_device_id for update;
   if not found then
+    -- Plafond : les appareils muets depuis plus de 90 jours sont oubliés, puis
+    -- pas plus de 30 appareils par compte.
+    delete from user_devices where user_id = me and last_seen < now_ms - 90::bigint * 86400000;
+    if (select count(*) from user_devices where user_id = me) >= 30 then
+      return 'too_many';
+    end if;
     begin
       insert into user_devices (user_id, device_id, label, kind, first_seen, last_seen, auth_session)
       values (me, p_device_id, lbl, knd, now_ms, now_ms, sess);
@@ -585,7 +591,7 @@ create or replace function public.set_device_session(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me     uuid   := auth.uid();
@@ -594,7 +600,7 @@ declare
   was    boolean;
   st     bigint;
 begin
-  if public.touch_device(p_device_id, p_label, p_kind) = 'ignored' then return; end if;
+  if public.touch_device(p_device_id, p_label, p_kind) in ('ignored', 'too_many') then return; end if;
   select * into cur from user_devices where user_id = me and device_id = p_device_id for update;
   if not found then return; end if;
 
@@ -627,6 +633,7 @@ begin
   if not was then
     insert into device_events (user_id, device_id, kind, label, session_started_at, created_at)
     values (me, p_device_id, 'session', cur.label, st, now_ms);
+    delete from device_events where user_id = me and created_at < now_ms - 7 * 86400000;
   end if;
 end;
 $$;
@@ -636,7 +643,7 @@ create or replace function public.forget_this_device(p_device_id text)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me   uuid := auth.uid();
@@ -657,7 +664,7 @@ create or replace function public.forget_other_devices(p_keep_device_id text)
 returns integer
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   me   uuid := auth.uid();
@@ -699,7 +706,7 @@ create or replace function public.create_status_feed()
 returns text
 language plpgsql
 security definer
-set search_path = public, extensions
+set search_path = public, extensions, pg_temp
 as $$
 declare
   me uuid := auth.uid();
