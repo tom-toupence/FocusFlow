@@ -447,3 +447,52 @@ do $$ begin
   alter publication supabase_realtime add table friend_messages;
 exception when duplicate_object then null;
 end $$;
+
+-- ══════════════════════════════════════════════════════════════════════════════
+-- APPAREILS CONNECTÉS + LIEN DE STATUT (widgets iPhone)
+-- ══════════════════════════════════════════════════════════════════════════════
+
+-- Un appareil = un navigateur (id tiré au hasard et gardé en localStorage).
+-- last_seen suit le battement de présence (~45 s) ; la session en cours est
+-- publiée par /session et effacée à la sortie. `activity` = le même texte court
+-- que celui déjà montré aux amis (éphémère). Dates en epoch ms.
+create table if not exists user_devices (
+  user_id             uuid    not null references auth.users(id) on delete cascade,
+  device_id           text    not null check (char_length(device_id) between 8 and 64),
+  label               text    not null default '' check (char_length(label) <= 80),
+  kind                text    not null default 'desktop' check (kind in ('phone', 'tablet', 'desktop')),
+  first_seen          bigint  not null default 0,
+  last_seen           bigint  not null default 0,
+  in_session          boolean not null default false,
+  session_running     boolean not null default false,
+  session_started_at  bigint,
+  session_ends_at     bigint,
+  session_mode        text,
+  activity            text    check (activity is null or char_length(activity) <= 120),
+  primary key (user_id, device_id)
+);
+alter table user_devices add column if not exists session_running boolean not null default false;
+
+alter table user_devices enable row level security;
+drop policy if exists "own devices" on user_devices;
+create policy "own devices" on user_devices for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Realtime : alerte « une session a démarré sur … » / « nouvel appareil ». La
+-- RLS ci-dessus limite la diffusion aux lignes de l'utilisateur.
+do $$ begin
+  alter publication supabase_realtime add table user_devices;
+exception when duplicate_object then null;
+end $$;
+
+-- Lien de statut en lecture seule : un jeton secret par utilisateur, lu par la
+-- route publique /api/status/<jeton> avec la clé service role (serveur seulement).
+-- Régénérer remplace le jeton (l'ancien cesse de marcher) ; retirer supprime la ligne.
+create table if not exists status_feeds (
+  user_id     uuid  primary key references auth.users(id) on delete cascade,
+  token       text  not null unique check (token ~ '^[A-Za-z0-9_-]{43}$'),
+  created_at  timestamptz default now()
+);
+
+alter table status_feeds enable row level security;
+drop policy if exists "own status feed" on status_feeds;
+create policy "own status feed" on status_feeds for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
