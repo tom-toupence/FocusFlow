@@ -55,20 +55,28 @@ class Prise:
     def __init__(s, p):
         K = np.load(p).astype(np.float32); n = 3 * len(CAL); s.L, o, s.Z, M = K[..., :n], np.clip(K[..., n:n + 3], 0, 1), K[..., n + 3], K[..., n + 4]; c = np.ones((3, 3), np.uint8); s.Z1, s.Z2 = cv2.erode(s.Z, c), cv2.dilate(s.Z, c); m1, m2 = [np.sqrt(np.clip(z * rayon(*s.Z.shape) / 3000, 0, 1)) for z in (s.Z1, s.Z2)]; s.fond = np.where(m2 - m1 > .01, np.clip((M - m1) / np.maximum(m2 - m1, .01), 0, 1), 0); f, e = o[..., 1], o[..., 2]; q = np.maximum(f + e, 1e-3); r = np.clip(o[..., 0] / q, 0, 1); s.rang, s.part = [], []
         for c in (f, e):          # pixel net : meme tour qu'au moins deux voisins ; ailleurs (bord entre deux vitres), "doux" prend la moyenne des voisins nets
-            net = (c > .95 * q) & (q > .05); v = sum(np.roll(net, d, (0, 1)) & (np.abs(np.roll(r, d, (0, 1)) - r) < .006) for d in ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))); s.rang.append((r, (net & (v >= 2)).astype(np.float32))); s.part.append(c / (c + .02 * (1 - c)))          # presque toute la lumiere d'un bord vient de la vitre
+            net = (c > .95 * q) & (q > .05); v = sum(np.roll(net, d, (0, 1)) & (np.abs(np.roll(r, d, (0, 1)) - r) < .006) for d in ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))); net = (net & (v >= 2)).astype(np.float32); w = (c / q) ** 6 * c; w = w.astype(np.float32); s.rang.append((np.where((net > 0) | (c is f), r, cv2.blur(r * w, (5, 5)) / np.maximum(cv2.blur(w, (5, 5)), 1e-6)), net)); s.part.append(c / (c + .02 * (1 - c)))          # presque toute la lumiere d'un bord vient de la vitre
+        s.air = np.exp(-(np.clip(3000 * M * M / rayon(*s.Z.shape), 70, 2600) - 70) / 6000)          # part de lumiere qui traverse l'air, lissee sur les bords : une antenne fine reste fine
+        s.ecrans = []          # surface des ecrans geants : leur image reste un peu visible quand ils sont eteints, il faut la masquer
+        for c, n in (("ecr_angle", 61), ("ecr_autres", 25)):
+            n = int(n * o.shape[1] / 960) | 1; m = cv2.morphologyEx((s.L[..., 3 * CAL.index(c):][..., :3].max(2) > .45).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)); m = cv2.morphologyEx(cv2.copyMakeBorder(m, n, n, n, n, cv2.BORDER_CONSTANT), cv2.MORPH_CLOSE, np.ones((n, n), np.uint8))[n:-n, n:-n]; s.ecrans.append((c, cv2.GaussianBlur(m.astype(np.float32), (0, 0), .7)))
 def doux(g, net):
     """allumage de chaque pixel, bords lisses"""
     g = g.astype(np.float32); a, b = cv2.blur(g * net, (3, 3)), cv2.blur(net, (3, 3)); return np.where((net > 0) | (b < .05), g, a / np.maximum(b, .05))
 def compose(K, t):
     """image lineaire a l'instant t, a partir des calques d'une prise de vue"""
-    C = np.zeros((*K.Z.shape, 3), np.float32); T = fenetres(t); ((rf, nf), (re, ne)), (f, e) = K.rang, K.part
+    C = np.zeros((*K.Z.shape, 3), np.float32); T = fenetres(t); ((rf, nf), (re, _)), (f, e) = K.rang, K.part
     for i, c in enumerate(CAL):
         if c == "ciel": G = ciel(t)
         elif c == "fenetres": G = (1 - f) * T + f * doux(np.clip((T * 1.03 - rf) / .03, 0, 1), nf)
-        elif c.startswith("ens"): x = (t - DEBUT[c]) / .11; G = (1 - e) * float(liss(x, 0, 1)) + e * doux(allume((x - re * .62) / .38), ne)
+        elif c.startswith("ens"): x = (t - DEBUT[c]) / .11; G = (1 - e) * float(liss(x, 0, 1)) + e * allume((x - re * .62) / .38)          # un neon fin prend le tour moyen de son panneau
         elif c.startswith("ecr"): G = float(liss(t, DEBUT[c], DEBUT[c] + .05)) ** 1.6          # ecrans geants : montee franche, sans clignotement (surface trop grande)
         else: G = float(liss(t, DEBUT[c], DEBUT[c] + .06))
-        if np.max(G) > 0: C += K.L[..., 3 * i:3 * i + 3] * (G[..., None] if np.ndim(G) else np.float32(G))
+        if np.max(G) <= 0: continue
+        L = K.L[..., 3 * i:3 * i + 3]
+        if c == "ciel": l = L.mean(2, keepdims=True); L = l + (L - l) * ligne(t, (0, .3), (.52, .3), (.82, 1))          # dans le noir, les objets eteints perdent leur couleur
+        C += L * (G[..., None] if np.ndim(G) else np.float32(G))
+    for c, m in K.ecrans: C *= 1 - .93 * (1 - float(liss(t, DEBUT[c], DEBUT[c] + .05))) * m[..., None]          # un ecran eteint est noir
     return C
 # ------------------------------------------------ images intermediaires : chaque pixel est replace d'apres sa profondeur
 class Cam:
@@ -115,8 +123,8 @@ def images(dossier, sortie, **o):
         p = f"{sortie}/{nom}.jpg"
         if os.path.exists(p): continue
         t0 = time.time(); u = camera(t) * (NB - 1); H, W = prise(round(u)).Z.shape
-        def vue(i): k, c = prise(i), Cam(i / (NB - 1), W, H); return voile(compose(k, t), k, c, nappe(t)), k.Z1, c
-        C, Z = entre(vue, u, NB, Cam(u / (NB - 1), W, H))
-        P = developpe(C, Z, dict(graine=gr + 11, pluie=ligne(t, (0, .9), (.3, 1.6), (1, 1.6)), hdr=ligne(t, (0, .92), (.35, .84), (.60, .80), (.9, .76), (1, .76)), net=ligne(t, (0, .15), (.5, .30), (.85, .55), (1, .55)), detail=ligne(t, (0, .10), (.5, .18), (.85, .30), (1, .30)), **{k: x for k, x in o.items() if k in ("expo", "brume", "voile")})); Image.fromarray(P).save(p + ".tmp.jpg", quality=95, subsampling=0); os.replace(p + ".tmp.jpg", p); print("OK", nom, round(time.time() - t0, 1), flush=True)
+        def vue(i): k, c = prise(i), Cam(i / (NB - 1), W, H); return np.dstack([voile(compose(k, t), k, c, nappe(t)), k.air]).astype(np.float32), k.Z1, c
+        C, Z = entre(vue, u, NB, Cam(u / (NB - 1), W, H)); Z = np.where(Z < 70, Z, 70 - 6000 * np.log(np.clip(C[..., 3], .655, 1))); C = C[..., :3]
+        P = developpe(C, Z, dict(graine=gr + 11, pluie=ligne(t, (0, .9), (.3, 1.6), (1, 1.6)), hdr=ligne(t, (0, .92), (.35, .84), (.60, .80), (.9, .76), (1, .76)), vib=ligne(t, (0, .30), (.52, .30), (.80, .45)), net=ligne(t, (0, .15), (.5, .30), (.85, .55), (1, .55)), detail=ligne(t, (0, .10), (.5, .18), (.85, .30), (1, .30)), **{k: x for k, x in o.items() if k in ("expo", "brume", "voile")})); Image.fromarray(P).save(p + ".tmp.jpg", quality=95, subsampling=0); os.replace(p + ".tmp.jpg", p); print("OK", nom, round(time.time() - t0, 1), flush=True)
 if __name__ == "__main__":
     o = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a); globals()[sys.argv[1]](*[a for a in sys.argv[2:] if "=" not in a], **o)

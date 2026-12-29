@@ -19,13 +19,13 @@ $P $S/post.py finale.exr finale.jpg                                 # développe
 ## La séquence
 
 Une trentaine de vraies images suffit pour tout le trajet : les images
-intermédiaires sont recalculées à partir de la profondeur des deux prises
-voisines. Les lumières se règlent après le rendu, sans rien recalculer.
+intermédiaires sont recalculées à partir de la profondeur des prises voisines.
+Les lumières se règlent après le rendu, sans rien recalculer.
 
 ```bash
-$P $S/ville.py $PWD/cles l=960 ht=540 n=16 exr=1 seq=31   # 31 vraies images le long du trajet
+$P $S/ville.py $PWD/cles l=960 ht=540 n=16 exr=1 seq=31   # 31 vraies images le long du trajet : 19 min
 $P $S/sequence.py debruite cles                           # nettoie chaque calque de lumière
-$P $S/sequence.py images cles images n=600                # 600 images : lumières, développement photo
+$P $S/sequence.py images cles images n=600                # 600 images : 8 min avec part=0/4 à 3/4 en parallèle
 ffmpeg -framerate 30 -i images/%04d.jpg -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart apercu.mp4
 ```
 
@@ -33,6 +33,18 @@ Le trajet de la caméra est dans `plan.py` (`TRAJET`), le moment où chaque
 lumière s'allume dans `sequence.py` (`DEBUT`, `fenetres`, `ciel`, `nappe`).
 `images … t=0,.5,1` ne sort que quelques instants, `part=0/4` partage le
 travail entre plusieurs processus.
+
+Fidélité mesurée en 640 × 360 : une image recalculée s'écarte d'un vrai rendu de
+10,1 sur 255, autant que deux vrais rendus entre eux (9,9, le bruit). Trois prises
+sont mélangées par image pour que la netteté reste constante (±1 %).
+
+`controle.py images` vérifie que la lumière monte sans à-coup et sans éclairs
+(moins de 3 par seconde). `musique.py` montre la dernière prise qui réagit à une
+boucle lo-fi fabriquée par le script : l'immeuble d'angle suit les basses, ses
+voisins les médiums, le fond les aigus.
+
+En pleine qualité (`l=1600 ht=900 n=32`), une prise demande 3 min 41 sur 4 cœurs :
+environ 2 h 30 pour toute la séquence, montage compris.
 
 ## Repères
 
