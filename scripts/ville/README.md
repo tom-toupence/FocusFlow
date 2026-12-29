@@ -12,7 +12,7 @@ export VILLE_TRAVAIL="$HOME/ville-travail"
 bash scripts/ville/construire.sh                                    # tout télécharger et préparer
 S="$PWD/scripts/ville"; cd "$VILLE_TRAVAIL/tokyo"; P=../venv/bin/python
 $P $S/ville.py $PWD/essai.exr l=1280 ht=720 n=12 exr=1              # essai : 1 minute
-$P $S/ville.py $PWD/finale.exr l=2560 ht=1440 n=96 seuil=.015 exr=1 # image finale : 29 min 18 s sur 4 cœurs
+$P $S/ville.py $PWD/finale.exr l=2560 ht=1440 n=96 seuil=.015 exr=1 # image finale : 28 min 16 s sur 4 cœurs
 $P $S/post.py finale.exr finale.jpg                                 # développement photo
 ```
 
