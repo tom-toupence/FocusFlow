@@ -39,7 +39,7 @@ done
 
 etape "Enseignes, affiches, ecrans, ciel"
 cd "$R/ville"
-"$P" "$ICI/enseignes.py" ecrans divers nebuleuse
+"$P" "$ICI/enseignes.py" fluide affiches
 "$P" "$ICI/pubs.py" boombox "$PWD/pub1.jpg" -68 9 .92,.20,.035 1,.42,.16 1000 -.17
 "$P" "$ICI/pubs.py" portable_cassette_player "$PWD/pub2.jpg" -78 16 .02,.33,.42 .3,.9,1 900 .16
 "$P" "$ICI/pubtexte.py"

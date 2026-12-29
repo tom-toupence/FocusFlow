@@ -1,6 +1,6 @@
 # Assemblage de la ville et rendu : python ville.py sortie [cle=valeur]   (l, ht, n, f, inc, h, exr=1, foule, seuil, zone, ...)
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sol import *; from rail import lisse; from plan import *; import plan, json, time, random
+from sol import *; from rail import lisse; from immeuble import uv4, UVH, UVV, UVP; from plan import *; import plan, json, time, random
 from mathutils import Matrix, Vector
 if __name__ == "__main__":
     T0 = time.time(); out = sys.argv[1]; opt = dict(a.split("=", 1) for a in sys.argv[2:]); ICI = RACINE + "tokyo/"; bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; D = {}; R = random.Random(11)
@@ -65,7 +65,7 @@ if __name__ == "__main__":
     for i in range(12):                    # la voie rouge tourne au coin du trottoir
         a0, a1 = [math.radians(180 - 90 * (i + j) / 12) for j in (0, 1)]; m.q(*[(17 + q * math.cos(u), 29 + q * math.sin(u), .006) for q, u in ((6.02, a0), (9.5, a0), (9.5, a1), (6.02, a1))][::-1], 2)
     m.r(17, 35.02, 90, 38.5, 2, .006); m.r(7.5, 24.2, 11, 29, 2, .006); m.r(0.3, 67.2, 10.7, 67.65, 0); m.r(-10.7, 24.3, -.3, 24.75, 0)
-    m.zebra((-10.6, 62.3), (10.6, 62.3), 7.4); m.zebra((-10.6, 29.8), (10.6, 29.8), 7.4); m.zebra((16.4, 56.6), (16.4, 35.4), 7.2); m.zebra((-9.8, 37.2), (9.8, 55.0), 5.6); m.zebra((-9.8, 55.0), (9.8, 37.2), 5.6)
+    m.zebra((-10.6, 62.3), (10.6, 62.3), 7.4); m.zebra((-10.6, 29.8), (10.6, 29.8), 7.4); m.zebra((16.4, 56.6), (16.4, 35.4), 7.2); m.diagonale((-9.4, 37.6), (9.4, 54.6), 5.6); m.diagonale((-9.4, 54.6), (9.4, 37.6), 5.6, z=.014)
     for x in (24., 46., 68., 90., 112.): [m.ligne((x, y), (x + 14, y), .14, 0, 5, 5) for y in (39., 42.6, 49.6, 53.2)]
     m.ligne((21.6, 45.9), (300, 45.9), .15, 0); m.ligne((21.6, 46.2), (300, 46.2), .15, 0); m.r(21.4, 46.4, 21.85, 56.6, 0); [m.ligne((22, y), (300, y), .13, 0) for y in (35.4, 56.6)]
     for x, tr in ((1.9, 1), (5.5, 0), (9.1, 0)): [m.fleche(x, y, -math.pi / 2, tr if y < 85 else 0) for y in (82, 112, 140)]
@@ -90,7 +90,7 @@ if __name__ == "__main__":
     m.ligne((-70, 108), (-22, 108), .16, 0, 3, 2); m.ligne((-70, 118), (-22, 118), .16, 0, 3, 2); [m.fleche(x, 113, math.pi, 0) for x in (-30, -56)]
     m.zebra((-22, 113), (-22 - .01, 131), 5)
     # au-dela du viaduc : deuxieme carrefour, rue pietonne
-    m.zebra((-10, 198), (10, 198), 5); m.zebra((-10, 230), (8, 230), 5); m.zebra((-9, 203), (8, 226), 4.5); m.zebra((-9, 226), (8, 203), 4.5); m.zebra((-13, 203), (-13, 226), 5)
+    m.zebra((-10, 198), (10, 198), 5); m.zebra((-10, 230), (8, 230), 5); m.diagonale((-9, 203), (8, 226), 4.5); m.diagonale((-9, 226), (8, 203), 4.5, z=.014); m.zebra((-13, 203), (-13, 226), 5)
     soude(m.objet("marquage", [BL, JA, RG, TA, BLE]))
     PO = RACINE + "assets/polices/ttf/noto-sans-jp-700-japanese.ttf"
     for i, (tx, x, y, a) in enumerate((("バス専用", 9.1, 96, -90), ("バス専用", 9.1, 126, -90), ("バス専用", 9.1, 152, -90), ("止まれ", -40, 113, 180), ("バスのりば", -37.4, 84, 90))):
@@ -232,6 +232,23 @@ if __name__ == "__main__":
         for ax, sg in ((0, 1), (0, -1), (1, -1)):
             x, y, z_ = c_[np.argmax(c_[:, ax] * sg)]; p = o.matrix_world @ Vector((float(x), float(y), float(z_) + .5)); d_ = (p - Vector(CAM["pos"])).length; q = bpy.data.objects.new("balise", BA); q.matrix_world = Matrix.Translation(p) @ Matrix.Scale(max(.3, d_ / 1900), 4); COL.objects.link(q); q.lightgroup = "enseignes"; NBAL += 1
     print("balises", NBAL)
+    # ------------------------------------------------ enseignes de toit au second plan : au bord des vrais toits, alignees sur la facade que voit la camera
+    bpy.context.view_layer.update(); DG = bpy.context.evaluated_depsgraph_get(); CP = Vector(CAM["pos"]); BAS = Vector((0, 0, -1)); E_ = Maille(); RT = random.Random(int(opt.get("toits", 8))); VUS = []; i_, l_ = math.radians(CAM["inc"]), math.radians(CAM["lacet"]); AV = Vector((-math.sin(l_) * math.cos(i_), math.cos(l_) * math.cos(i_), -math.sin(i_))); DR = Vector((math.cos(l_), math.sin(l_), 0)); HA = DR.cross(AV); f_ = CAM["f"] / 36 * 1920
+    for _ in range(9000):
+        if len(VUS) >= 28: break
+        px, py = RT.uniform(5, 1915), RT.uniform(150, 335); u_, h, at = RT.choice(((1.25, 6.5, 2), (1.25, 8.5, 2), (1.25, 5, 2), (6.4, 1.9, 0), (6.4, 1.5, 0), (.157, 9, 1))); w = u_ * h; k, g_ = RT.randrange(80), RT.choice((.7, 1, 1.2))
+        ok, p, n, *_z = s.ray_cast(DG, CP, (AV + DR * ((px - 960) / f_) + HA * ((540 - py) / f_)).normalized())
+        if not ok or abs(n.z) > .2 or not 430 < (p - CP).length < 1200: continue
+        N_ = Vector((n.x, n.y, 0)).normalized(); T_ = Vector((-N_.y, N_.x, 0)); ok, q, nq, *_z = s.ray_cast(DG, Vector((*(p - N_ * 1.3).to_2d(), 400)), BAS)
+        if not ok or nq.z < .95 or not 13 < q.z < 90 or q.z < p.z - .5 or (CP - q).normalized().dot(N_) < .4: continue
+        z0 = q.z + (1.4 if at != 1 else .4); C_ = [q + T_ * (w / 2 * i) + Vector((0, 0, z0 - q.z + j)) for i in (-1, 1) for j in (0, h)]
+        if any(abs(s.ray_cast(DG, Vector((*c_.to_2d(), q.z + 30)), BAS)[1].z - q.z) > .8 for c_ in C_[::2]) or any((s.ray_cast(DG, CP, (c_ - CP).normalized())[1] - CP).length < (c_ - CP).length - 2 for c_ in C_ if s.ray_cast(DG, CP, (c_ - CP).normalized())[0]): continue
+        a_, b_, _p = proj(*local(q.x, q.y), z0, CAM)
+        if any(abs(a_ - i) < 44 and abs(b_ - j) < 34 for i, j in VUS): continue
+        VUS.append((a_, b_)); F = Fr(*(q - T_ * (w / 2)).to_2d(), T_.x, T_.y); E_.boite(F, 0, w, -.5, 0, z0, z0 + h, 3, "hbgdr"); E_.pan(F, .06, w - .06, z0 + .06, z0 + h - .06, .02, at, uv4((UVH, UVV, UVP)[at](k)), k=g_); [E_.boite(F, i - .12, i + .12, -.4, -.16, q.z - .1, z0, 3, "agdr") for i in (w * .15, w * .85)]
+    if VUS:
+        MT = [enseigne("T_h", "atlas_h.png"), enseigne("T_v", "atlas_v.png"), enseigne("T_p", "atlas_p.png", 5.5), uni("B_caisson", (.05, .05, .055), .4, .5, .2)]; [setattr(m_.cycles, "emission_sampling", 'NONE') for m_ in MT[:3]]; E_.objet("toits_loin", MT).lightgroup = "enseignes"
+    print("enseignes de toit", len(VUS), "essais", _ + 1, flush=True)
     # ------------------------------------------------ ciel, camera, rendu
     w = bpy.data.worlds.new("w"); s.world = w; w.use_nodes = True; t = w.node_tree; t.nodes.clear(); g = G(t); tc = g.n('TexCoord'); x, y, z = g.xyz(tc.outputs['Generated']); h_ = g.m('POWER', g.liss(z, .42, -.02), 3); c = g.mix(h_, (.0011, .0011, .0015, 1), (.0115, .0092, .0090, 1)); LP = g.n('LightPath'); k = g.mx(X(g, LP.outputs['Is Camera Ray']), X(g, LP.outputs['Is Glossy Ray'])); am = g.mix(h_, (.050, .050, .058, 1), (.125, .100, .085, 1)); ma = g.n('Mapping'); t.links.new(tc.outputs['Generated'], ma.inputs[0]); ma.inputs['Rotation'].default_value = (0, 0, math.radians(float(opt.get("rc", -100)))); en = g.n('TexEnvironment', image=bpy.data.images.load(RACINE + "ville/ciel_bund.exr")); t.links.new(ma.outputs[0], en.inputs[0])        # vrai panorama de ville de nuit : il eclaire et se reflete ; la camera, elle, voit un ciel noir de pluie
     q = g.n('VectorMath', operation='SCALE'); t.links.new(en.outputs[0], q.inputs[0]); g.lie(q.inputs['Scale'], X(g, LP.outputs['Is Glossy Ray']) * (float(opt.get("refl", .24)) - float(opt.get("amb", .58))) + float(opt.get("amb", .58))); c = g.mix(X(g, LP.outputs['Is Camera Ray']), q.outputs[0], c); b = g.n('Background'); t.links.new(c, b.inputs[0]); b.inputs[1].default_value = 1; o_ = g.n('OutputWorld'); t.links.new(b.outputs[0], o_.inputs[0]); w.lightgroup = "ciel"

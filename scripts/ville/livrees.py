@@ -8,8 +8,9 @@ B = lambda x0, y0, x1, y1: (int(x0 * K), int((800 - y1) * K), int(x1 * K), int((
 def interieur(d, e, z, r, bas=0.0):
     """interieur de bus vu par la vitre : plafond lumineux, barres, sieges, voyageurs"""
     x0, y0, x1, y1 = z; h, w = y1 - y0, x1 - x0
-    for i in range(h): v = i / h; c = 1.0 - .55 * v; e.line((x0, y0 + i, x1, y0 + i), fill=tuple(int(255 * c * q) for q in (1, .97, .88)))
-    e.rectangle((x0, y0, x1, y0 + int(h * .10)), fill=(255, 252, 240)); u = K * 1.0
+    for i in range(h): v = i / h; c = .46 - .24 * v; e.line((x0, y0 + i, x1, y0 + i), fill=tuple(int(255 * c * q) for q in (1, .95, .82)))
+    e.rectangle((x0, y0, x1, y0 + int(h * .13)), fill=(236, 232, 214)); u = K * 1.0
+    for x in range(int(x0 - r.uniform(0, 60)), x1, int(58 * u)): e.rectangle((max(x0, x), y0 + int(h * .24), min(x1, x + int(50 * u)), y0 + int(h * .66)), fill=(22, 26, 34)) if x + 50 * u > x0 else None
     for x in range(int(x0 + r.uniform(0, 30)), x1, int(54 * u)): t = int(26 * u); e.rounded_rectangle((x, y1 - int(h * .42), x + t, y1 + 20), int(6 * u), fill=r.choice(((28, 52, 96), (30, 60, 110), (24, 46, 88))))
     for x in range(int(x0 + 10), x1, int(38 * u)):
         if r.random() < .55: k = r.uniform(.8, 1.15) * 11 * u; cx = x + r.uniform(0, 16) * u; cy = y1 - h * r.uniform(.36, .62); c = r.choice(((22, 20, 22), (40, 34, 34), (70, 60, 54), (26, 30, 46), (120, 112, 104))); e.ellipse((cx - k * .55, cy - k * .7, cx + k * .55, cy + k * .7), fill=r.choice(((52, 38, 30), (24, 20, 20), (30, 26, 24)))); e.rounded_rectangle((cx - k, cy + k * .6, cx + k, y1 + 30), int(k * .6), fill=c)

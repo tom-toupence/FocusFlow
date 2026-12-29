@@ -37,7 +37,7 @@ if grp == "heros":
     a = Im("c1", 24, 20, 8, 3.9, 5.4, 6, "tole_blanche", "sombre"); F, W = a.c["av"]; a.rdcv(F, W, 1.6, n=3); T = []
     for k in range(a.et):
         z = a.rdc + k * a.H; T.append((.5, W - .5, z + 1.3, z + a.H - .5)); a.vit(F, *T[-1], VC, .2, 2.2, .78, ALU)
-        if k in (0, 1, 3, 6): a.ens_h(F, .2, W - .2, z - .5, z + 1.15, 0, .5, k={0: 5, 1: 7, 3: 71, 6: 5}[k], f=1.3)
+        if k in (0, 1, 3, 5): a.ens_h(F, .2, W - .2, z - .5, z + 1.15, 0, .5, k={0: 68, 1: 7, 3: 71, 5: 5}[k], f=1.3)
         else: [a.ens_h(F, .2 + i * W / 3, (i + 1) * W / 3 - .1, z - .2, z + 1.05, 0, .3, f=r.choice((.7, 1, 1.2))) for i in range(3)]
     a.b.mur(F, 0, W, a.rdc, a.haut, T, MUR); a.rdcv(*a.c["ga"], 1.2, n=2); a.commerce(*a.c["ga"], cage=3, led=.5); a.drapeaux(F, .1, 6, a.haut - 1, 1.5, 1.1); a.pignon(*a.c["dr"]); a.pignon(*a.c["ar"]); socle(a, "dr", "ar"); a.toit(1.3, pub=("av", 7, 1, 1.1)); G_ += a.fini(vc=dict(Force=1.15, Chaud=.45, Allume=.85))
     # --- C2 et C3

@@ -36,6 +36,10 @@ class Marq(Maille):
         """passage pieton de a vers b (axe de marche), bandes dans le sens des voitures"""
         L = math.dist(a, b); d = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); n = (-d[1], d[0]); u = .3
         while u < L - bande: p = [(a[0] + d[0] * (u + bande / 2) + n[0] * w, a[1] + d[1] * (u + bande / 2) + n[1] * w) for w in (-larg / 2, larg / 2)]; s.ligne(p[0], p[1], bande); u += bande + vide
+    def diagonale(s, a, b, larg, bande=.45, vide=.45, z=None):
+        """passage en diagonale : bandes paralleles a l'avenue, communes aux deux diagonales"""
+        z = s.Z if z is None else z; p = (b[1] - a[1]) / (b[0] - a[0]); h = larg / 2 * math.hypot(1, p); x = a[0]
+        while x < b[0] - bande / 2: y0, y1 = [a[1] + (u - a[0]) * p for u in (x, x + bande)]; s.q((x, y0 - h, z), (x + bande, y1 - h, z), (x + bande, y1 + h, z), (x, y0 + h, z), 0); x += bande + vide
     def fleche(s, x, y, a, tourne=0, k=1.):
         """fleche au sol dirigee selon l'angle a"""
         c, i = math.cos(a), math.sin(a); P = lambda u, v: (x + (u * c - v * i) * k, y + (u * i + v * c) * k, s.Z)
