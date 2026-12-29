@@ -6,6 +6,7 @@ UVP = lambda k: (k % 8 / 8, 1 - (k // 8 * 409 + 404) / 4096, (k % 8 * 512 + 508)
 def uv4(a, x0=0, x1=1): u0, v0, u1, v1 = a; f = lambda x: u0 + (u1 - u0) * x; return ((f(x0), v0), (f(x1), v0), (f(x1), v1), (f(x0), v1))
 LED = {"blanc": (1, .97, .9), "froid": (.75, .9, 1), "vert": (.15, 1, .35), "jaune": (1, .8, .12), "rouge": (1, .06, .05), "rose": (1, .12, .5), "bleu": (.08, .3, 1), "cyan": (.1, .85, 1), "orange": (1, .42, .06)}
 MUR, MUR2, ALU, SOM, VB, VC, DAL, TOI, VL, VR = range(10)
+BLANCS_H = {0, 4, 8, 11, 14, 17, 28, 41, 44, 52, 63, 65, 71, 85, 87, 93, 97}
 class Im:
     def __init__(s, nom, L, P, et, H=3.5, rdc=4.4, g=0, mur="carreau_blanc", mur2="sombre"): s.nom, s.L, s.P, s.et, s.H, s.rdc = nom, L, P, et, H, rdc; s.r = random.Random(g + 100); s.b, s.e, s.an = Maille(), Maille(), []; s.mur, s.mur2 = mur, mur2; s.haut = rdc + et * H; s.c = cotes(L, P); s.nh = g * 13
     # ------------------------------------------------ elements
@@ -22,7 +23,10 @@ class Im:
         e = s.e; k = s.suiv() if k is None else k; h = z1 - z0; W = u1 - u0; w = min(W, h * 6.4); a = u0 + (W - w) * pos; U = UVH(k); e.boite(F, u0, u1, n0, n1, z0, z1, 3, "hbgd"); e.pan(F, a, a + w, z0, z1, n1, 0, uv4(U), k=f)
         for x0, x1, t in ((u0, a, .985), (a + w, u1, .985)):
             if x1 - x0 > .03: e.pan(F, x0, x1, z0, z1, n1, 0, uv4(U, t, t + .006), k=f)
-    def suiv(s): s.nh += 7; return s.nh % 100
+    def suiv(s):
+        s.nh += 7
+        while s.nh % 100 in BLANCS_H and s.r.random() < .72: s.nh += 7
+        return s.nh % 100
     def ens_v(s, F, u, z0, z1, n0, n1, ep=.32, k=None, f=1., type_="v"):
         """enseigne en drapeau, deux faces"""
         e = s.e; k = s.suiv() if k is None else k; U = uv4(UVV(k) if type_ == "v" else UVP(k % 80)); m = 1 if type_ == "v" else 2; e.boite(F, u, u + ep, n0, n1, z0, z1, 3, "ahb"); e.boite(F, u, u + ep, n0, n1, z0, z1, m, "gd", uv=U, k=f)
@@ -168,7 +172,7 @@ class Im:
     # ------------------------------------------------ objet final
     def fini(s, vc=dict(), vb=dict(), vl=dict(), vr=dict(), toit_c=(.13, .15, .14)):
         e = lambda k, **d: vitre(f"V_{k}_{s.nom}", Etage=s.H, Base=s.rdc % s.H if k != "r" else 0, Graine=float(hash_(s.nom) % 97), **d); H = s.H
-        mats = [mat_mur(s.mur), mat_mur(s.mur2), uni("B_alu", (.42, .43, .44), .42, .5, .3), uni("B_sombre", (.035, .036, .04), .4, .5, .2), e("b", **{**dict(Largeur=4.2, Allume=.55, Chaud=.18, Force=1.1, Profondeur=7), **vb}), e("c", **{**dict(Largeur=5, Allume=.92, Chaud=.55, Force=1.5, Boutique=.45, Profondeur=7), **vc}), uni("B_dalle", (.30, .30, .29), .6, 0, .2), etanch("T_" + s.nom, toit_c), e("l", **{**dict(Largeur=2.8, Allume=.45, Chaud=.8, Force=.9, Profondeur=5), **vl}), vitre(f"V_r_{s.nom}", Etage=s.rdc, Base=0, **{**dict(Largeur=4.4, Allume=1., Chaud=.45, Force=2.2, Boutique=.8, Profondeur=8, Graine=float(hash_(s.nom) % 89)), **vr})]
+        mats = [mat_mur(s.mur), mat_mur(s.mur2), uni("B_alu", (.42, .43, .44), .42, .5, .3), uni("B_sombre", (.035, .036, .04), .4, .5, .2), e("b", **{**dict(Largeur=4.2, Allume=.55, Chaud=.18, Force=1.1, Profondeur=7), **vb}), e("c", **{**dict(Largeur=5, Allume=.80, Chaud=.35 + .55 * ((hash_(s.nom) % 7) / 6), Force=1.05, Boutique=.45, Profondeur=7), **vc}), uni("B_dalle", (.30, .30, .29), .6, 0, .2), etanch("T_" + s.nom, toit_c), e("l", **{**dict(Largeur=2.8, Allume=.45, Chaud=.8, Force=.9, Profondeur=5), **vl}), vitre(f"V_r_{s.nom}", Etage=s.rdc, Base=0, **{**dict(Largeur=4.4, Allume=1., Chaud=.45, Force=2.2, Boutique=.8, Profondeur=8, Graine=float(hash_(s.nom) % 89)), **vr})]
         o = s.b.objet(s.nom, mats); o["annexes"] = json.dumps(s.an); R = [o]
         if s.e.f: R.append(s.e.objet(s.nom + "_e", [enseigne("E_h", "atlas_h.png"), enseigne("E_v", "atlas_v.png"), enseigne("E_p", "atlas_p.png", 5.5), uni("B_caisson", (.05, .05, .055), .4, .5, .2), diode()]))
         return R

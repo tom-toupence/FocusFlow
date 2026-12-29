@@ -41,6 +41,10 @@ class Maille:
         for i in range(seg): j = (i + 1) % seg; s.q(A[i], A[j], B[j], B[i], m)
         if bout:
             for i in range(0, seg - 2, 2): s.q(B[0], B[i + 1], B[i + 2], B[min(i + 3, seg - 1)], m)
+    def tour(s, x, y, prof, seg=20):
+        """solide de revolution : prof = [(rayon, z, matiere)]"""
+        A = [[(x + r * math.cos(2 * math.pi * i / seg), y + r * math.sin(2 * math.pi * i / seg), z) for i in range(seg)] for r, z, _ in prof]
+        for a, b, p in zip(A, A[1:], prof[1:]): [s.q(a[i], a[(i + 1) % seg], b[(i + 1) % seg], b[i], p[2]) for i in range(seg)]
     def objet(s, nom, mats, lier=True):
         me = bpy.data.meshes.new(nom); v = np.array(s.v, np.float32); nf = len(s.f); me.vertices.add(len(v)); me.vertices.foreach_set("co", v.ravel()); me.loops.add(nf * 4); me.loops.foreach_set("vertex_index", np.array(s.f, np.int32).ravel()); me.polygons.add(nf); me.polygons.foreach_set("loop_start", np.arange(nf, dtype=np.int32) * 4); [me.materials.append(m) for m in mats]; me.polygons.foreach_set("material_index", np.array(s.m, np.int32))
         me.uv_layers.new(name="UVMap").data.foreach_set("uv", np.array(s.t, np.float32).ravel()); a = me.attributes.new("teinte", 'FLOAT_COLOR', 'FACE'); a.data.foreach_set("color", np.hstack([np.array(s.c, np.float32), np.ones((nf, 1), np.float32)]).ravel()); a = me.attributes.new("force", 'FLOAT', 'FACE'); a.data.foreach_set("value", np.array(s.k, np.float32)); me.update(calc_edges=True); me.validate(); o = bpy.data.objects.new(nom, me)

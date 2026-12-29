@@ -25,5 +25,4 @@ def reduire(px):
         if i.size[0] and max(i.size) > px: k = px / max(i.size); i.scale(max(1, int(i.size[0] * k)), max(1, int(i.size[1] * k))); i.pack()
 o = joint("384d3605", "plateau", 150, filtre=lambda o: o.name.split('.')[0] not in HAUTS)[0]; [nocturne(m, 3.0, 3.6, .42, .4, 1.1) for m in o.data.materials]; fin(o, "plateau")
 for k, nom, ech in (("b0035b87", "sky_a", 1), ("9f0343af", "sky_b", 1)): fin(joint(k, nom, ech, filtre=lambda o: not any("FLARE" in m.name.upper() for m in o.data.materials))[0], nom)
-for k, nom, ech, rz in (("694adf50", "h_bloc", 1, 0), ("c6b0308c", "h_bureau", 100, 0), ("3db1659c", "h_tour", 1, 0)): fin(joint(k, nom, ech, rz)[0], nom)
 reduire(2048); bpy.data.libraries.write(sys.argv[1], set(G_), fake_user=True); print("ecrit", len(G_))

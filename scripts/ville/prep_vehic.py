@@ -10,12 +10,17 @@ def mat(nom, col, rug=.4, met=0, coat=0, em=None, f=0):
     m.cycles.emission_sampling = 'NONE' if em else 'AUTO'; return m
 PH_ = mat("V_phare", (.8, .8, .8), .2, em=(1, .95, .86), f=55); FE = mat("V_feu", (.3, .01, .01), .2, em=(1, .02, .01), f=14); VI = mat("V_vitre", (.012, .014, .016), .05); NOI = mat("V_noir", (.012, .012, .013), .5); GRI = mat("V_gris", (.34, .35, .36), .55); CHR = mat("V_chrome", (.6, .6, .6), .2, 1)
 def feux(o, zav=.62, zar=.78, ec=.72, tl=.30, th=.13, blocs=True):
-    """phares blancs et feux rouges, legerement inclines vers le haut"""
-    me = o.data; L, W, H = [d / 2 for d in o.dimensions]; bm = bmesh.new(); bm.from_mesh(me); n = len(me.materials); me.materials.append(PH_); me.materials.append(FE)
-    for s in (-1, 1):
-        y = s * W * ec
-        for x, z, m, a in ((L + .015, zav, n, 1), (-L - .015, zar, n + 1, -1)):
-            f = bm.faces.new([bm.verts.new(p) for p in ((x, y - tl / 2, z), (x, y + tl / 2, z), (x - a * .05, y + tl / 2, z + th), (x - a * .05, y - tl / 2, z + th))]); f.material_index = m
+    """phares blancs et feux rouges poses sur la carrosserie (lancer de rayon), un peu inclines vers le haut"""
+    from mathutils.bvhtree import BVHTree
+    me = o.data; v = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get("co", v); v = v.reshape(-1, 3); lo, hi = v.min(0), v.max(0); W = (hi[1] - lo[1]) / 2; bm = bmesh.new(); bm.from_mesh(me); ar = BVHTree.FromBMesh(bm); n0 = len(me.materials); me.materials.append(PH_); me.materials.append(FE)
+    for s, x0, z, mi in ((1, hi[0], zav, n0), (-1, lo[0], zar, n0 + 1)):
+        for c in (-1, 1):
+            y = c * W * ec; P = []
+            for dy, dz in ((-tl / 2, -th / 2), (tl / 2, -th / 2), (tl / 2, th / 2), (-tl / 2, th / 2)):
+                r = ar.ray_cast(Vector((x0 + s * 2, y + dy, z + dz)), Vector((-s, 0, 0)), 4.); P.append(r[0].x if r[0] is not None and abs(r[0].x - x0) < .55 else None)
+            q = [p for p in P if p is not None] or [x0 - s * .1]; m_ = max(q) if s > 0 else min(q); X_ = [(p if p is not None else m_) + s * .02 for p in P]
+            f = bm.faces.new([bm.verts.new((X_[i], y + dy, z + dz)) for i, (dy, dz) in enumerate(((-tl / 2, -th / 2), (tl / 2, -th / 2), (tl / 2, th / 2), (-tl / 2, th / 2)))]); f.material_index = mi; f.normal_update()
+            if f.normal.x * s < 0: f.normal_flip()
     bm.to_mesh(me); bm.free()
 def fin(o, nom, cl): o.name = o.data.name = nom; o["genre"] = cl; G_.append(o); bpy.context.view_layer.update(); print(nom, [round(d, 2) for d in o.dimensions], len(o.data.polygons), flush=True)
 def boite(bm, x0, x1, y0, y1, z0, z1, m, ch=.04):
@@ -75,4 +80,15 @@ for typ, (lx, ly) in (("berl", (1.5, 4.15)), ("citad", (1.7, 3.48)), ("mini", (3
 # --- utilitaires detailles
 for k, nom, ech, rz, cl, zz in (("09d718c9", "van92", 1, 0, "auto", (.82, .86)), ("663a0953", "camion95", 1, 0, "camion", (.76, .62)), ("3be03b6a", "camion07", 1, 0, "camion", (.8, .62)), ("9c23175b", "delica", 1, 90, "auto", (.78, .9)), ("0203f5e1", "minicab", 3.39 / 9.18, 180, "auto", (.62, .62))):
     o = joint(k, nom, ech, rz)[0]; feux(o, *zz); fin(o, nom, cl)
+# taxis japonais : berline, trois livrees, lanterne de toit
+with bpy.data.libraries.load(RACINE + "ville/lib_vehicules.blend", link=False) as (a_, b_): b_.objects = ["taxi"]
+t0 = b_.objects[0]; bpy.context.scene.collection.objects.link(t0); n_ = len(t0.data.materials); ai = np.zeros(n_)
+for p_ in t0.data.polygons: ai[p_.material_index] += p_.area * (p_.center.z > 1.38) * (p_.normal.z > .8)
+corps = int(np.argmax([v if not any(k in t0.data.materials[i].name.lower() for k in ("glass", "tire", "wheel", "interior", "seat")) else 0 for i, v in enumerate(ai)])); print("carrosserie du taxi", t0.data.materials[corps].name)
+LT = mat("V_lanterne", (1, .95, .8), .4, em=(1, .84, .50), f=3.2)
+for nom, c_ in (("noir", (.012, .012, .015)), ("jaune", (.72, .40, .02)), ("bleu", (.02, .06, .28))):
+    o = t0.copy(); o.data = t0.data.copy(); bpy.context.scene.collection.objects.link(o); o.data.materials[corps] = mat("V_taxi_" + nom, c_, .18); me = o.data; bm = bmesh.new(); bm.from_mesh(me); me.materials.append(LT); r_ = bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation((.05, 0, 1.60)) @ Matrix.Diagonal((.16, .52, .13, 1)))
+    for f_ in {f for v in r_["verts"] for f in v.link_faces}: f_.material_index = len(me.materials) - 1
+    bm.to_mesh(me); bm.free(); bpy.context.view_layer.update(); fin(o, "attente_" + nom, "gare"); o = o.copy(); o.data = o.data.copy(); bpy.context.scene.collection.objects.link(o); feux(o, .60, .74); fin(o, "taxi_" + nom, "taxi")   # _gare : a l'arret, feux eteints
+bpy.data.objects.remove(t0)
 bpy.data.libraries.write(out, set(G_), fake_user=True); print("ecrit", len(G_))

@@ -64,9 +64,9 @@ def groupe():
     cr.elements[0].position, cr.elements[0].color = pal[0][0], (*pal[0][1], 1); cr.elements[-1].position, cr.elements[-1].color = pal[-1][0], (*pal[-1][1], 1)
     for p, c in pal[1:-1]: cr.elements.new(p).color = (*c, 1)
     # meubles : cases aleatoires au sol et sur le mur du fond
-    m1, m2, m3, _ = g.alea(g.f(hx / .8), g.f(hy / 1.1), j + i * 17, gr); f1, f2, f3, _ = g.alea(g.f(hx / (.55 + .55 * E["Boutique"])), g.f(hz / (.42 + .5 * E["Boutique"])), j * 3 + i * 11, gr + 3)
-    sol = g.mix(g.gris(r3), (.30, .29, .27), (.34, .20, .10)); sol = g.mix(m1 > .52, sol, g.mix(m2, (.75, .72, .66), (.10, .09, .09)))
-    mur = g.mix(r4, (.72, .70, .64), (.50, .52, .55)); ray = (hz < 2.0) * (f1 > .35 + .12 * E["Boutique"]); fo = g.n('CombineColor', mode='HSV'); g.lie(fo.inputs[0], f2); g.lie(fo.inputs[1], .22 + .18 * E["Boutique"]); g.lie(fo.inputs[2], .10 + f3 * f3 * .75); mur = g.mix(ray * fond, mur, fo.outputs[0])
+    m1, m2, m3, _ = g.alea(g.f(hx / .8), g.f(hy / 1.1), j + i * 17, gr); f1, f2, f3, _ = g.alea(g.f(hx / (.62 - .20 * E["Boutique"])), g.f(hz / .40), j * 3 + i * 11, gr + 3)
+    sol = g.mix(g.gris(r3), (.30, .29, .27), (.34, .20, .10)); sol = g.mix((m1 > .55) * .60, sol, g.mix(m2, (.62, .60, .55), (.12, .11, .10)))
+    mur = g.mix(r4, (.72, .70, .64), (.50, .52, .55)); ray = (hz < 2.0) * (f1 > .35 + .12 * E["Boutique"]); fo = g.n('CombineColor', mode='HSV'); g.lie(fo.inputs[0], f2); g.lie(fo.inputs[1], .16 + .22 * E["Boutique"] * f3); g.lie(fo.inputs[2], .24 + f3 * .52); mur = g.mix(ray * fond * .52, mur, fo.outputs[0])
     lum = .38 + .62 * g.liss(hz, 0, Hc) ; lum = lum * (.55 + .45 * g.liss(hy, 0, 2.5)); pan = (g.fr(hx / 1.7 + .2) < .22) * (g.fr(hy / 1.5) < .82) * haut
     c = g.mix(vert, mur, g.mix(haut, sol, (.78, .77, .74))); c = g.mix(1.0, c, g.gris(lum + pan * 7), 'MULTIPLY')
     # stores ou rideaux tires en partie

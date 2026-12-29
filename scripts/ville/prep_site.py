@@ -9,7 +9,6 @@ def oter(o, aire):
 o = joint("e4e3b7fd", "bureaux", 1, filtre=lambda o: o.data.materials[0].name.startswith("bina"))[0]; fin_(o, "bureaux")
 o = joint("3c4d5058", "pelle", 1.0)[0]; d = max(o.dimensions[:2]); o.data.transform(Matrix.Scale(9.6 / d, 4)); fin_(o, "pelle")
 A = lambda *t: (lambda o: any(o.data.materials and o.data.materials[0].name.startswith(x) for x in t))
-fin_(joint("a9c9f906", "concert", .024, rz=90, filtre=A("Concert"))[0], "b_foule"); fin_(joint("a9c9f906", "beton", .0145, rz=90, filtre=A("Safety"))[0], "b_beton"); fin_(joint("a9c9f906", "cone", .022, filtre=A("Traffic"))[0], "cone")
 fin_(joint("d7b800df", "conteneur", 1, filtre=A("Contener"))[0], "conteneur")
 def feuilles(nom, c):
     m, t, g = neuf(nom); b = g.n('BsdfPrincipled'); b.inputs['Base Color'].default_value = (*c, 1); b.inputs['Roughness'].default_value = .35; tr = g.n('BsdfTranslucent'); tr.inputs[0].default_value = (c[0] * 1.6, c[1] * 1.7, c[2], 1); x = g.n('MixShader'); x.inputs[0].default_value = .35; t.links.new(b.outputs[0], x.inputs[1]); t.links.new(tr.outputs[0], x.inputs[2]); o = g.n('OutputMaterial'); t.links.new(x.outputs[0], o.inputs[0]); return m

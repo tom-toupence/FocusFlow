@@ -1,4 +1,4 @@
-# Rue de Tokyo sous la pluie (nouvelle landing)
+# La ville de nuit sous la pluie (nouvelle landing)
 
 Scène Blender photoréaliste rendue avec Cycles. Image de référence :
 `docs/landing-ville/etape-3.jpg`. Sources et licences :
@@ -8,29 +8,31 @@ Les modèles téléchargés et les fichiers `.blend` pèsent plusieurs Go : ils
 restent hors du dépôt, dans `VILLE_TRAVAIL` (par défaut `~/ville-travail`).
 
 ```bash
-bash scripts/ville/construire.sh          # tout télécharger et reconstruire scene.blend
-S="$PWD/scripts/ville"; cd "${VILLE_TRAVAIL:-$HOME/ville-travail}/ville"; P=../venv/bin/python
-$P $S/rexr.py scene.blend $PWD/image.exr 960 12 1        # essai rapide : largeur, échantillons, brume
-$P $S/rexr.py scene.blend $PWD/image.exr 1920 128 1      # qualité finale (36 min 43 s sur 4 cœurs)
-$P $S/post.py image.exr $PWD/image.jpg grain=.8 "look=AgX - High Contrast"
+export VILLE_TRAVAIL="$HOME/ville-travail"
+bash scripts/ville/construire.sh                                    # tout télécharger et préparer
+S="$PWD/scripts/ville"; cd "$VILLE_TRAVAIL/tokyo"; P=../venv/bin/python
+$P $S/ville.py $PWD/essai.exr l=1280 ht=720 n=12 exr=1              # essai : 1 minute
+$P $S/ville.py $PWD/finale.exr l=2560 ht=1440 n=96 seuil=.015 exr=1 # image finale : environ 25 minutes sur 4 cœurs
+$P $S/post.py finale.exr finale.jpg                                 # développement photo
 ```
 
 Réseau : `api.polyhaven.com`, `dl.polyhaven.org`, `api.sketchfab.com`,
 `media.sketchfab.com`. La clé Sketchfab n'est jamais dans le code, elle est
 ajoutée par le secret réseau de l'environnement. Le script refuse tout modèle
-qui n'est ni CC-BY ni CC0.
+qui n'est ni CC-BY ni CC0. Avant d'ajouter un modèle, passer aussi
+`licences.py` : il signale ceux que leur auteur a marqués « NoAI ».
 
 | Fichier | Rôle |
 |---|---|
-| `scene.py` | la scène : sol mouillé, rue, lumières, passants, caméra |
-| `viaduc.py`, `devanture.py`, `angle.py` | viaduc riveté, izakaya, immeuble de droite |
-| `base.py`, `chemins.py` | repères de la rue, matières, caissons lumineux, dossiers |
-| `enseignes.py`, `tissus.py`, `ens_angle.py`, `marquage.py`, `pubs.py`, `pubtexte.py` | enseignes, affiches, marquages au sol, écrans publicitaires |
-| `prep_*.py`, `hkgen.py`, `vues_int.py`, `atlas_int.py`, `polices.py` | conversion des modèles, intérieurs derrière les fenêtres, polices |
-| `rexr.py` | rendu EXR ; `zone=x0,x1,y0,y1` pour un détail, `groupes=1` pour sortir les lumières en calques |
-| `post.py` | pluie, halo, vignettage, AgX, grain |
-| `pickv.py` | retrouver l'objet sous un pixel de l'image |
+| `ville.py` | assemblage : immeubles, circulation, foule, lumières, ciel, caméra, rendu |
+| `plan.py`, `sol.py`, `rail.py`, `mobilier.py` | plan des rues, sol mouillé, viaduc et trains, mobilier urbain |
+| `immeuble.py`, `prep_com.py`, `nuit.py` | immeubles à enseignes et pièces visibles derrière les vitres |
+| `prep_*.py`, `masques.py`, `livrees.py` | conversion des modèles téléchargés |
+| `enseignes*.py`, `ecrans_ville.py`, `pubs.py`, `pubtexte.py` | enseignes, affiches et images d'écrans |
+| `post.py` | brume, pluie, halo, réglages photo, AgX, grain |
+| `compare.py` | comparer une image à la photo de référence |
 
-Repères : caméra en (-19,5 ; 5,2 ; 1,6), à hauteur d'œil, 35 mm, f/1,6. La
-petite rue est à -28°, le viaduc à -64°. Groupes de lumière : izakaya,
-enseignes, écrans, phares, lampes, ville, ciel.
+Options utiles de `ville.py` : `pos`, `inc`, `lacet`, `f` pour la caméra,
+`zone=x0,y0,x1,y1` pour ne rendre qu'un détail, `blend=chemin` pour enregistrer
+la scène. Le fichier EXR contient les lumières en calques séparés : fenêtres,
+enseignes, écrans, rue, véhicules, train, ciel.

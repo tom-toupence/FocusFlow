@@ -1,0 +1,5 @@
+# Panorama de ville de nuit (Poly Haven, shanghai_bund, CC0) : reduit a 1024 x 512, lampes trop fortes bornees.  python prep_ciel.py
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from chemins import *; import OpenEXR, numpy as np
+c = OpenEXR.File(RACINE + "assets/hdri/shanghai_bund_4k.exr").channels(); a = (c["RGB"].pixels if "RGB" in c else np.stack([c[k].pixels for k in "RGB"], -1)).astype(np.float32); l = a.max(-1, keepdims=True); a = a * np.minimum(1, .9 / np.maximum(l, 1e-6)); H, W = a.shape[:2]; a = a.reshape(H // 4, 4, W // 4, 4, 3).mean((1, 3))
+el = np.radians(90 - (np.arange(H // 4) + .5) / (H // 4) * 180); w = np.where(el > 0, np.cos(el) * np.sin(el), 0); m = (a.mean(1) * w[:, None]).sum(0) / w.sum(); print("moyenne du ciel", m.round(3), "luminance", round(float(m @ (.2126, .7152, .0722)), 3))
+OpenEXR.File({"compression": OpenEXR.ZIP_COMPRESSION, "type": OpenEXR.scanlineimage}, {"RGB": a.astype(np.float32).copy()}).write(RACINE + "ville/ciel_bund.exr")
