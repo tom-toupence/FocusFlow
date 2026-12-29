@@ -14,22 +14,31 @@ if __name__ == "__main__":
     def dim(n):
         if n not in DIM: v = np.empty(len(D[n].data.vertices) * 3, np.float32); D[n].data.vertices.foreach_get("co", v); v = v.reshape(-1, 3); DIM[n] = (v.min(0), v.max(0))
         return DIM[n]
-    M0 = Matrix.Translation((*A0, 0)) @ Matrix.Rotation(ANG, 4, 'Z'); COL = s.collection; GR = {"fenetres", "enseignes", "ecrans", "rue", "vehicules", "train", "ciel"}
-    [s.view_layers[0].lightgroups.add(name=g) for g in sorted(GR)]; NB = {}
+    M0 = Matrix.Translation((*A0, 0)) @ Matrix.Rotation(ANG, 4, 'Z'); COL = s.collection; GR = "fenetres magasin ens_angle ens_droite ens_avenue ens_gauche ens_loin ecr_angle ecr_autres rue_carrefour rue_gare rue_loin vehicules train balises ciel".split()
+    [s.view_layers[0].lightgroups.add(name=g) for g in GR]; NB = {}; ao = s.view_layers[0].aovs.add(); ao.name, ao.type = "ordre", 'COLOR'
+    for m_ in bpy.data.materials:              # passe "ordre" des enseignes : un tirage par panneau
+        if m_.name.split(".")[0] in ("E_h", "E_v", "E_p", "B_led") and m_.node_tree: g_ = G(m_.node_tree); g_.lie(g_.n('OutputAOV', aov_name="ordre").inputs['Color'], g_.vec(X(g_, g_.n('NewGeometry').outputs['Random Per Island']), 0, 1))
+    def calque(grp, M, n=""):
+        """calque de lumiere precis, pour allumer la ville quartier par quartier"""
+        x, y = M.translation.x, M.translation.y
+        if grp == "rue": return "rue_loin" if y > 187 else "rue_gare" if x < -21 or y > 164 or n.startswith("quai") else "rue_carrefour"
+        if grp == "ecrans": return "ecr_angle" if n.startswith("h1") else "ecr_autres"
+        if grp == "enseignes": k = n.split("_e")[0]; return "ens_angle" if k == "h1" else "ens_droite" if k in ("c1", "c2", "c3", "b_hotel") else "ens_avenue" if k in ("r2", "r3", "r4", "r5") else "ens_gauche" if k in ("gare", "l1", "q1", "mail", "grandmag") else "ens_loin"
+        return grp
     def pose(n, M, grp="", loc=True):
         q = bpy.data.objects.new(n, D[n].data); q.matrix_world = M0 @ M if loc else M; COL.objects.link(q)
-        if grp: q.lightgroup = grp
+        if grp: q.lightgroup = calque(grp, M, n)
         NB[grp] = NB.get(grp, 0) + 1; return q
     def TR(t, y, z=0, a=0, e=1): return Matrix.Translation((t, y, z)) @ Matrix.Rotation(math.radians(a), 4, 'Z') @ (Matrix.Scale(e, 4) if e != 1 else Matrix())
     LUM = {}
-    def lampe(M, W, col, taille=(1, 1), typ='AREA', grp="rue", cone=None, dur=.3):
+    def lampe(M, W, col, taille=(1, 1), typ='AREA', grp="rue", cone=None, dur=.3, n=""):
         k = (typ, round(W), tuple(col), tuple(taille), cone)
         if k not in LUM:
             l = bpy.data.lights.new("l", typ); l.energy = W; l.color = col
             if typ == 'AREA': l.shape = 'RECTANGLE'; l.size, l.size_y = taille
             if typ == 'SPOT': l.spot_size = math.radians(cone or 120); l.spot_blend = .6; l.shadow_soft_size = dur
             LUM[k] = l
-        q = bpy.data.objects.new("l", LUM[k]); q.matrix_world = M0 @ M; q.visible_camera = False; q.lightgroup = grp; COL.objects.link(q); NB["lampes"] = NB.get("lampes", 0) + 1
+        q = bpy.data.objects.new("l", LUM[k]); q.matrix_world = M0 @ M; q.visible_camera = False; q.lightgroup = calque(grp, M, n); COL.objects.link(q); NB["lampes"] = NB.get("lampes", 0) + 1
     LOIN = {}
     def loin(n):
         """copie du maillage dont les enseignes n'echantillonnent plus de lumiere (au loin)"""
@@ -50,7 +59,7 @@ if __name__ == "__main__":
         for e in ECR.get(n, []): pose(e, M, "ecrans")
         for x in json.loads(D[n].get("annexes", "[]")):
             if x[0] == "prop" and x[1] in D and d < 420: pose(x[1], M @ Matrix.Translation(x[2:5]) @ Matrix.Rotation(math.radians(x[5]), 4, 'Z'))
-            if x[0] == "lampe" and prox and x[4] > 30: lampe(M @ Matrix.Translation(x[1:4]) @ Matrix.Rotation(math.radians(x[7]), 4, 'Z') @ Matrix.Rotation(math.radians(-25), 4, 'Y'), x[4] * float(opt.get("vitrine", 1)), x[5], x[6], grp="enseignes")
+            if x[0] == "lampe" and prox and x[4] > 30: lampe(M @ Matrix.Translation(x[1:4]) @ Matrix.Rotation(math.radians(x[7]), 4, 'Z') @ Matrix.Rotation(math.radians(-25), 4, 'Y'), x[4] * float(opt.get("vitrine", 1)), x[5], x[6], grp="enseignes", n=n)
     # ------------------------------------------------ sol
     ASP = asphalte(); PAV = pave("S_pave", "concrete_pavers", (.62, .62, .64), 2.2); PAV2 = pave("S_dalle", "patterned_concrete_pavers", (.60, .57, .54), 2.6); BOR = uni("S_bordure", (.30, .30, .30), .35)
     BL, JA, RG, TA, BLE = peinture("P_blanc", (.78, .79, .78)), peinture("P_jaune", (.78, .50, .05)), peinture("P_rouge", (.58, .085, .035), .55, .27), peinture("P_tactile", (.80, .55, .04), .25), peinture("P_bleu", (.05, .16, .42))
@@ -97,10 +106,10 @@ if __name__ == "__main__":
         for k, c in enumerate(tx): d = math.radians(a); soude(texte(f"tx{i}{k}", c, x - math.cos(d) * -(len(tx) / 2 - k - .5) * 3.0 * (1 if True else -1), y + math.sin(d) * (len(tx) / 2 - k - .5) * 3.0, d, 1.9, 1.35, BL, PO))
     # ------------------------------------------------ immeubles du premier rang
     for n, t, y, a in (("h1", 18, 66, 0), ("c1", 44.6, 66, 0), ("b_hotel", 85.6, 83, 0), ("c3", 102.5, 66, 0), ("c2", 70, 101, 0), ("r2", 18, 89, 0), ("r3", 18, 100.6, 0), ("r4", 18, 117.2, 0), ("r5", 18, 133, 0), ("q1", 20, 202, 0), ("l1", -62, 238, 0), ("mail", 15, 242, 0), ("tour_or", -168, 520, 24), ("t1", 14, 281, 0), ("t3", 14, 294.6, 0), ("t2", 14, 310.2, 0), ("t4", 14, 321.8, 0), ("t5", 14, 334.4, 0), ("t6", 14, 351, 0), ("t4", 14, 373.6, 0), ("t3", 14, 386.2, 0), ("t5", 14, 401.8, 0)): immeuble(n, t, y, a)
-    pose("grandmag", TR(-101, 224, 0, 0), "fenetres"); immeuble("gare", -131, 137.5)
+    pose("grandmag", TR(-101, 224, 0, 0), "magasin"); immeuble("gare", -131, 137.5)
     lt = lisse("L_lettres", (1, .62, .14), 2.6); lt2 = uni("B_caisson", (.05, .05, .055), .4, .5, .2)          # grandes lettres sur le toit du grand magasin
     for i, c_ in enumerate("夜空百貨店"):
-        q = bpy.data.curves.new("lt", 'FONT'); q.body = c_; q.font = bpy.data.fonts.load(RACINE + "assets/polices/ttf/noto-sans-jp-900-japanese.ttf", check_existing=True); q.size = 7.2; q.extrude = .25; q.align_x = 'CENTER'; q.resolution_u = 2; o = bpy.data.objects.new("lt", q); COL.objects.link(o); o.data.materials.append(lt); o.matrix_world = M0 @ TR(-117 + i * 8.0, 205, 41.5) @ Matrix.Rotation(math.radians(90), 4, 'X'); o.lightgroup = "enseignes"
+        q = bpy.data.curves.new("lt", 'FONT'); q.body = c_; q.font = bpy.data.fonts.load(RACINE + "assets/polices/ttf/noto-sans-jp-900-japanese.ttf", check_existing=True); q.size = 7.2; q.extrude = .25; q.align_x = 'CENTER'; q.resolution_u = 2; o = bpy.data.objects.new("lt", q); COL.objects.link(o); o.data.materials.append(lt); o.matrix_world = M0 @ TR(-117 + i * 8.0, 205, 41.5) @ Matrix.Rotation(math.radians(90), 4, 'X'); o.lightgroup = "ens_gauche"
     # ------------------------------------------------ remplissage : rangees dos a dos, rues etroites
     BIB = [f"f{i:02d}" for i in range(22)]; GROS = ["b_ruban", "b_pierre", "b_hotel", "b_noir", "b_blocs", "b_courbe", "b_bandes", "r_briques", "r_carre", "r_balcons"]; OCC = [(13, 279, 39, 421), (14, 238, 62, 278), (-178, 505, -140, 548), (18, 60, 140, 100), (18, 60, 45, 163), (-62, 190, -20, 266), (-136, 190, -66, 258), (18, 200, 52, 232), (-13, 230, 13, 430), (-240, 128, -19, 190), (-400, 163, 400, 189)]
     def libre(b): return not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1] for o in OCC)
@@ -230,7 +239,7 @@ if __name__ == "__main__":
         if lo is None or hi[2] < 45: continue
         c_ = np.empty(len(o.data.vertices) * 3, np.float32); o.data.vertices.foreach_get("co", c_); c_ = c_.reshape(-1, 3); c_ = c_[c_[:, 2] > hi[2] - 2.5]
         for ax, sg in ((0, 1), (0, -1), (1, -1)):
-            x, y, z_ = c_[np.argmax(c_[:, ax] * sg)]; p = o.matrix_world @ Vector((float(x), float(y), float(z_) + .5)); d_ = (p - Vector(CAM["pos"])).length; q = bpy.data.objects.new("balise", BA); q.matrix_world = Matrix.Translation(p) @ Matrix.Scale(max(.3, d_ / 1900), 4); COL.objects.link(q); q.lightgroup = "enseignes"; NBAL += 1
+            x, y, z_ = c_[np.argmax(c_[:, ax] * sg)]; p = o.matrix_world @ Vector((float(x), float(y), float(z_) + .5)); d_ = (p - Vector(CAM["pos"])).length; q = bpy.data.objects.new("balise", BA); q.matrix_world = Matrix.Translation(p) @ Matrix.Scale(max(.3, d_ / 1900), 4); COL.objects.link(q); q.lightgroup = "balises"; NBAL += 1
     print("balises", NBAL)
     # ------------------------------------------------ enseignes de toit au second plan : au bord des vrais toits, alignees sur la facade que voit la camera
     bpy.context.view_layer.update(); DG = bpy.context.evaluated_depsgraph_get(); CP = Vector(CAM["pos"]); BAS = Vector((0, 0, -1)); E_ = Maille(); RT = random.Random(int(opt.get("toits", 8))); VUS = []; i_, l_ = math.radians(CAM["inc"]), math.radians(CAM["lacet"]); AV = Vector((-math.sin(l_) * math.cos(i_), math.cos(l_) * math.cos(i_), -math.sin(i_))); DR = Vector((math.cos(l_), math.sin(l_), 0)); HA = DR.cross(AV); f_ = CAM["f"] / 36 * 1920
@@ -247,7 +256,7 @@ if __name__ == "__main__":
         if any(abs(a_ - i) < 44 and abs(b_ - j) < 34 for i, j in VUS): continue
         VUS.append((a_, b_)); F = Fr(*(q - T_ * (w / 2)).to_2d(), T_.x, T_.y); E_.boite(F, 0, w, -.5, 0, z0, z0 + h, 3, "hbgdr"); E_.pan(F, .06, w - .06, z0 + .06, z0 + h - .06, .02, at, uv4((UVH, UVV, UVP)[at](k)), k=g_); [E_.boite(F, i - .12, i + .12, -.4, -.16, q.z - .1, z0, 3, "agdr") for i in (w * .15, w * .85)]
     if VUS:
-        MT = [enseigne("T_h", "atlas_h.png"), enseigne("T_v", "atlas_v.png"), enseigne("T_p", "atlas_p.png", 5.5), uni("B_caisson", (.05, .05, .055), .4, .5, .2)]; [setattr(m_.cycles, "emission_sampling", 'NONE') for m_ in MT[:3]]; E_.objet("toits_loin", MT).lightgroup = "enseignes"
+        MT = [enseigne("T_h", "atlas_h.png"), enseigne("T_v", "atlas_v.png"), enseigne("T_p", "atlas_p.png", 5.5), uni("B_caisson", (.05, .05, .055), .4, .5, .2)]; [setattr(m_.cycles, "emission_sampling", 'NONE') for m_ in MT[:3]]; E_.objet("toits_loin", MT).lightgroup = "ens_loin"
     print("enseignes de toit", len(VUS), "essais", _ + 1, flush=True)
     # ------------------------------------------------ ciel, camera, rendu
     w = bpy.data.worlds.new("w"); s.world = w; w.use_nodes = True; t = w.node_tree; t.nodes.clear(); g = G(t); tc = g.n('TexCoord'); x, y, z = g.xyz(tc.outputs['Generated']); h_ = g.m('POWER', g.liss(z, .42, -.02), 3); c = g.mix(h_, (.0011, .0011, .0015, 1), (.0115, .0092, .0090, 1)); LP = g.n('LightPath'); k = g.mx(X(g, LP.outputs['Is Camera Ray']), X(g, LP.outputs['Is Glossy Ray'])); am = g.mix(h_, (.050, .050, .058, 1), (.125, .100, .085, 1)); ma = g.n('Mapping'); t.links.new(tc.outputs['Generated'], ma.inputs[0]); ma.inputs['Rotation'].default_value = (0, 0, math.radians(float(opt.get("rc", -100)))); en = g.n('TexEnvironment', image=bpy.data.images.load(RACINE + "ville/ciel_bund.exr")); t.links.new(ma.outputs[0], en.inputs[0])        # vrai panorama de ville de nuit : il eclaire et se reflete ; la camera, elle, voit un ciel noir de pluie
@@ -261,4 +270,11 @@ if __name__ == "__main__":
     r.filepath = out; print("objets", len(bpy.data.objects), NB, "faces uniques", sum(len(m_.polygons) for m_ in bpy.data.meshes if m_.users), round(time.time() - T0, 1), flush=True)
     if "liste" in opt: import collections; C_ = collections.Counter(q.data.name for q in COL.objects if q.type == 'MESH'); open(opt["liste"], "w").write("\n".join(f"{n} {k}" for n, k in sorted(C_.items())))
     if "blend" in opt: bpy.ops.wm.save_as_mainfile(filepath=opt["blend"])
+    if "seq" in opt:            # sequence : seq=61 de=0 a=60 ; une image tous les 1/(seq-1) du trajet, les calques bruts sont debruites ensuite
+        N = int(opt["seq"]); y_.use_denoising = False; s.view_layers[0].cycles.denoising_store_passes = s.view_layers[0].use_pass_mist = True; b_ = s.world.mist_settings; b_.start, b_.depth, b_.falloff = 0, 3000, 'INVERSE_QUADRATIC'; r.use_persistent_data = True; os.makedirs(out, exist_ok=True)
+        for i in range(int(opt.get("de", 0)), int(opt.get("a", N - 1)) + 1, int(opt.get("pas", 1))):
+            p = f"{out}/c{i:03d}.exr"
+            if os.path.exists(p): continue
+            k = plan.trajet(i / (N - 1)); c.location = k["pos"]; c.rotation_euler = (math.radians(90 - k["inc"]), 0, math.radians(k["lacet"])); y_.seed = i; r.filepath = p + ".tmp.exr"; t1 = time.time(); bpy.ops.render.render(write_still=True); os.replace(r.filepath, p); print("IMAGE", i, round(time.time() - t1, 1), flush=True)
+        sys.exit()
     if opt.get("rendu", "1") == "1": t1 = time.time(); bpy.ops.render.render(write_still=True); print("RENDU", round(time.time() - t1, 1), "total", round(time.time() - T0, 1), flush=True)

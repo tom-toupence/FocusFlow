@@ -9,7 +9,7 @@ etape() { echo "== $*"; }
 
 etape "Blender en module Python"
 [ -x "$P" ] || uv venv --python 3.13 "$R/venv"
-uv pip install -q --python "$P" bpy==5.3.1 pillow scipy fonttools brotli OpenEXR
+uv pip install -q --python "$P" bpy==5.3.1 pillow scipy fonttools brotli OpenEXR opencv-python-headless
 
 etape "Poly Haven (CC0)"
 cd "$R/assets"

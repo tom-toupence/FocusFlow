@@ -75,6 +75,7 @@ def groupe():
     # allume ou non : par etage puis par piece
     pr = E["Allume"] * (.45 + 1.1 * e1); on = r1 < pr; niv = (.45 + 1.1 * r4 * r4) * (.7 + .6 * e2); veil = .012 + .05 * (r3 > .8)
     L = g.sel(on, niv, veil) * E["Force"]; c = g.mix(1.0, c, ct.outputs[0], 'MULTIPLY'); q = g.n('VectorMath', operation='SCALE'); g.lie(q.inputs[0], c); g.lie(q.inputs['Scale'], L)
+    od = g.n('OutputAOV', aov_name="ordre"); g.lie(od.inputs['Color'], g.vec(g.alea(i, j, face, gr + 57)[3], 1, 0))          # passe "ordre" : (tour d'allumage de la piece, fenetre, enseigne)
     s = g.n('NodeGroupOutput'); t.links.new(q.outputs[0], s.inputs[0]); g.lie(s.inputs[1], L); return t
 def noeud(g, **kw):
     q = g.n('Group'); q.node_tree = groupe()

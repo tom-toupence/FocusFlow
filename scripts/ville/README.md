@@ -16,6 +16,26 @@ $P $S/ville.py $PWD/finale.exr l=2560 ht=1440 n=96 seuil=.015 exr=1 # image fina
 $P $S/post.py finale.exr finale.jpg                                 # développement photo
 ```
 
+## La séquence
+
+Une trentaine de vraies images suffit pour tout le trajet : les images
+intermédiaires sont recalculées à partir de la profondeur des deux prises
+voisines. Les lumières se règlent après le rendu, sans rien recalculer.
+
+```bash
+$P $S/ville.py $PWD/cles l=960 ht=540 n=16 exr=1 seq=31   # 31 vraies images le long du trajet
+$P $S/sequence.py debruite cles                           # nettoie chaque calque de lumière
+$P $S/sequence.py images cles images n=600                # 600 images : lumières, développement photo
+ffmpeg -framerate 30 -i images/%04d.jpg -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart apercu.mp4
+```
+
+Le trajet de la caméra est dans `plan.py` (`TRAJET`), le moment où chaque
+lumière s'allume dans `sequence.py` (`DEBUT`, `fenetres`, `ciel`, `nappe`).
+`images … t=0,.5,1` ne sort que quelques instants, `part=0/4` partage le
+travail entre plusieurs processus.
+
+## Repères
+
 Réseau : `api.polyhaven.com`, `dl.polyhaven.org`, `api.sketchfab.com`,
 `media.sketchfab.com`. La clé Sketchfab n'est jamais dans le code, elle est
 ajoutée par le secret réseau de l'environnement. Le script refuse tout modèle
@@ -30,9 +50,12 @@ qui n'est ni CC-BY ni CC0. Avant d'ajouter un modèle, passer aussi
 | `prep_*.py`, `masques.py`, `livrees.py` | conversion des modèles téléchargés |
 | `enseignes*.py`, `ecrans_ville.py`, `pubs.py`, `pubtexte.py` | enseignes, affiches et images d'écrans |
 | `post.py` | brume, pluie, halo, réglages photo, AgX, grain |
+| `sequence.py` | débruitage par calque, minutage des lumières, images intermédiaires |
 | `compare.py` | comparer une image à la photo de référence |
 
 Options utiles de `ville.py` : `pos`, `inc`, `lacet`, `f` pour la caméra,
 `zone=x0,y0,x1,y1` pour ne rendre qu'un détail, `blend=chemin` pour enregistrer
-la scène. Le fichier EXR contient les lumières en calques séparés : fenêtres,
-enseignes, écrans, rue, véhicules, train, ciel.
+la scène. Le fichier EXR contient 16 calques de lumière séparés : fenêtres, grand
+magasin, enseignes (angle, droite, avenue, gauche, loin), écrans (angle, autres),
+rue (carrefour, gare, loin), véhicules, train, balises, ciel. La passe `ordre`
+donne à chaque pièce et à chaque enseigne son tour d'allumage.
